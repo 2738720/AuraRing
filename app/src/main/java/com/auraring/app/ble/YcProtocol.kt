@@ -219,6 +219,23 @@ object YcProtocol {
         return list
     }
 
+    fun parseHistoryBlood(raw: ByteArray): List<HealthSample> {
+        val tzOffset = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
+        val list = mutableListOf<HealthSample>()
+        var i = 0
+        while (i + 7 < raw.size) {
+            val sec = u32le(raw, i)
+            val tsMs = ((sec + SEC_FROM_2000) * 1000L) - tzOffset
+            val dbp = raw[i + 5].toInt() and 0xFF
+            val sbp = raw[i + 6].toInt() and 0xFF
+            if (sbp in 60..240 && dbp in 30..150) {
+                list.add(HealthSample(timestampMs = tsMs, systolicBp = sbp, diastolicBp = dbp))
+            }
+            i += 8
+        }
+        return list
+    }
+
     fun parseHistoryHeart(raw: ByteArray): List<HealthSample> {
         val tzOffset = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
         val list = mutableListOf<HealthSample>()

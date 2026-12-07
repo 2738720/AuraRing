@@ -10,29 +10,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object AuraColors {
-    val Background = Color(0xFF07080C)
-    val Surface = Color(0xFF11131A)
-    val SurfaceElevated = Color(0xFF191C26)
-    val SurfaceBorder = Color(0xFF222634)
+    val Background = Color(0xFF0F1115)
+    val Surface = Color(0xFF171A21)
+    val SurfaceElevated = Color(0xFF21252F)
+    val SurfaceBorder = Color(0xFF2E3442)
 
-    val Teal = Color(0xFF34D399)       // Calm Sage Mint
-    val Cyan = Color(0xFF60A5FA)       // Soft Sky Blue
-    val Coral = Color(0xFFFB7185)      // Warm Rose
-    val Amber = Color(0xFFFBBF24)      // Warm Gold
-    val Violet = Color(0xFF818CF8)     // Soft Indigo
-    val Emerald = Color(0xFF4ADE80)    // Healthy Green
+    val Teal = Color(0xFF6DD58C)       // Material 3 Sage Primary
+    val Cyan = Color(0xFF8AB4F8)       // Material 3 Soft Blue Secondary
+    val Coral = Color(0xFFF28B82)      // Material 3 Soft Red/Coral
+    val Amber = Color(0xFFFDD663)      // Material 3 Warm Amber
+    val Violet = Color(0xFFC58AF9)     // Material 3 Lavender Tertiary
+    val Emerald = Color(0xFF81C995)    // Material 3 Healthy Green
 
-    val TextPrimary = Color(0xFFF4F4F6)
-    val TextSecondary = Color(0xFF9CA3AF)
-    val TextMuted = Color(0xFF6B7280)
+    val TextPrimary = Color(0xFFE3E5EA)
+    val TextSecondary = Color(0xFFA0A5B1)
+    val TextMuted = Color(0xFF707584)
 }
 
 private val AuraDarkScheme = darkColorScheme(
     primary = AuraColors.Teal,
-    onPrimary = Color(0xFF052E16),
-    secondary = AuraColors.Violet,
-    onSecondary = Color(0xFF1E1B4B),
-    tertiary = AuraColors.Cyan,
+    onPrimary = Color(0xFF062E16),
+    primaryContainer = Color(0xFF1D442B),
+    onPrimaryContainer = Color(0xFFC4EED0),
+    secondary = AuraColors.Cyan,
+    onSecondary = Color(0xFF062E6F),
+    secondaryContainer = Color(0xFF1F3557),
+    onSecondaryContainer = Color(0xFFD3E3FD),
+    tertiary = AuraColors.Violet,
     background = AuraColors.Background,
     onBackground = AuraColors.TextPrimary,
     surface = AuraColors.Surface,
@@ -45,23 +49,23 @@ private val AuraDarkScheme = darkColorScheme(
 
 private val AuraTypography = Typography(
     headlineLarge = TextStyle(
-        fontSize = 34.sp,
+        fontSize = 32.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.8).sp,
+        letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum"
     ),
     headlineMedium = TextStyle(
         fontSize = 22.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = (-0.2).sp,
         fontFeatureSettings = "tnum"
     ),
-    titleLarge = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+    titleLarge = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium),
     titleMedium = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium),
     bodyLarge = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Normal),
     bodyMedium = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal),
     labelMedium = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp)
+    labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.3.sp)
 )
 
 @Composable

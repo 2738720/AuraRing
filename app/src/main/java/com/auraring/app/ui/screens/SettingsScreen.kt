@@ -69,7 +69,7 @@ fun SettingsScreen(
     onRestoreJson: () -> Unit,
     onClearData: () -> Unit
 ) {
-    var onlySmartRings by remember { mutableStateOf(false) }
+    var onlySmartRings by remember { mutableStateOf(true) }
     var showClearConfirm by remember { mutableStateOf(false) }
     val visibleRings = if (onlySmartRings) scannedRings.filter { it.isYcCompatible } else scannedRings
 

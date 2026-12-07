@@ -134,7 +134,8 @@ class RingBleManager(private val context: Context) {
                             rssi = -50,
                             isYcCompatible = name.contains("ring", ignoreCase = true) ||
                                 name.contains("smart", ignoreCase = true) ||
-                                name.contains("yc", ignoreCase = true)
+                                name.contains("yc", ignoreCase = true) ||
+                                name.startsWith("TK", ignoreCase = true)
                         )
                     }
                 }
@@ -153,16 +154,20 @@ class RingBleManager(private val context: Context) {
             val addr = device.address ?: return
             val rawBytes = result.scanRecord?.bytes
             val hex = rawBytes?.joinToString("") { "%02X".format(it) } ?: ""
-            val isYc = hex.contains("1078") || hex.contains("6641") ||
-                result.scanRecord?.serviceUuids?.any { it.uuid == YcProtocol.SERVICE_UUID } == true
-
             val safeName = try {
                 if (hasConnectPermission()) device.name else null
             } catch (_: SecurityException) {
                 null
             }
-            val name = safeName?.takeIf { it.isNotBlank() }
+            val advName = safeName?.takeIf { it.isNotBlank() }
                 ?: result.scanRecord?.deviceName?.takeIf { it.isNotBlank() }
+            val isYc = hex.contains("1078") || hex.contains("6641") ||
+                result.scanRecord?.serviceUuids?.any { it.uuid == YcProtocol.SERVICE_UUID } == true ||
+                (advName != null && (advName.contains("ring", ignoreCase = true) ||
+                    advName.startsWith("TK", ignoreCase = true) ||
+                    advName.contains("smart", ignoreCase = true)))
+
+            val name = advName
                 ?: if (isYc) "Smart Ring ($addr)" else "BLE Device ($addr)"
 
             synchronized(scanMap) {
@@ -306,6 +311,7 @@ class RingBleManager(private val context: Context) {
         enqueue(YcProtocol.makeHistoryAllPacket())
         enqueue(YcProtocol.makeHistorySleepPacket())
         enqueue(YcProtocol.makeHistoryHeartPacket())
+        enqueue(YcProtocol.makeHistoryBloodPacket())
     }
 
     fun findRing() {
@@ -486,11 +492,17 @@ class RingBleManager(private val context: Context) {
             }
             1 -> if (payload.isNotEmpty()) {
                 val hr = payload[0].toInt() and 0xFF
-                if (hr in 30..220) _liveHeartRate.value = hr
+                if (hr in 30..220) {
+                    _liveHeartRate.value = hr
+                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = System.currentTimeMillis(), heartRate = hr)))
+                }
             }
             2 -> if (payload.isNotEmpty()) {
                 val spo2 = payload[0].toInt() and 0xFF
-                if (spo2 in 70..100) _liveSpo2.value = spo2
+                if (spo2 in 70..100) {
+                    _liveSpo2.value = spo2
+                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = System.currentTimeMillis(), spo2 = spo2)))
+                }
             }
             3 -> if (payload.size >= 3) {
                 val dbp = payload[0].toInt() and 0xFF
@@ -498,6 +510,16 @@ class RingBleManager(private val context: Context) {
                 val hr = payload[2].toInt() and 0xFF
                 _liveBp.value = sbp to dbp
                 if (hr in 30..220) _liveHeartRate.value = hr
+                _historySamples.tryEmit(
+                    listOf(
+                        HealthSample(
+                            timestampMs = System.currentTimeMillis(),
+                            heartRate = if (hr in 30..220) hr else 0,
+                            systolicBp = sbp,
+                            diastolicBp = dbp
+                        )
+                    )
+                )
             }
         }
     }
@@ -521,6 +543,7 @@ class RingBleManager(private val context: Context) {
                 when (activeHistoryType) {
                     9 -> YcProtocol.parseHistoryAll(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
                     6 -> YcProtocol.parseHistoryHeart(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
+                    8 -> YcProtocol.parseHistoryBlood(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
                     4 -> YcProtocol.parseHistorySleep(raw).takeIf { it.isNotEmpty() }?.let { _sleepSessions.tryEmit(it) }
                 }
                 _statusMessage.value = "Synced"

@@ -255,7 +255,19 @@ fun AuraRingApp(
                 .padding(padding)
         ) {
             when (selectedTab) {
-                0 -> TodayScreen(readiness, activity, heartRate, spo2, bp, samples, settings)
+                0 -> TodayScreen(
+                    connectionState = connectionState,
+                    readiness = readiness,
+                    activity = activity,
+                    heartRate = heartRate,
+                    spo2 = spo2,
+                    bp = bp,
+                    samples = samples,
+                    settings = settings,
+                    onSyncNow = { vm.syncNow() },
+                    onGoToLive = { selectedTab = 2 },
+                    onGoToRing = { selectedTab = 3 }
+                )
                 1 -> SleepScreen(sleepSessions, samples, settings)
                 2 -> LiveScreen(
                     connectionState = connectionState,
