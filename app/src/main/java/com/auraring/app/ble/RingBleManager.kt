@@ -114,6 +114,9 @@ class RingBleManager(private val context: Context) {
     private val _sleepSessions = MutableSharedFlow<List<SleepSession>>(extraBufferCapacity = 16)
     val sleepSessions: SharedFlow<List<SleepSession>> = _sleepSessions.asSharedFlow()
 
+    private val _measurementCompleted = MutableSharedFlow<Pair<Int, Int>>(extraBufferCapacity = 16)
+    val measurementCompleted: SharedFlow<Pair<Int, Int>> = _measurementCompleted.asSharedFlow()
+
     private val _statusMessage = MutableStateFlow("Tap Scan to find your ring")
     val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
 
@@ -331,10 +334,14 @@ class RingBleManager(private val context: Context) {
         enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_CONTROL_REAL, byteArrayOf(0, 0, 2)))
         enqueue(YcProtocol.makeDeviceInfoPacket())
         enqueue(YcProtocol.makeNowStepPacket())
+        enqueue(YcProtocol.makeAllRealDataPacket())
         enqueue(YcProtocol.makeHistoryAllPacket())
         enqueue(YcProtocol.makeHistorySleepPacket())
         enqueue(YcProtocol.makeHistoryHeartPacket())
         enqueue(YcProtocol.makeHistoryBloodPacket())
+        enqueue(YcProtocol.makeHistorySpo2Packet())
+        enqueue(YcProtocol.makeHistoryTempPacket())
+        enqueue(YcProtocol.makeHistoryMonitoringPacket())
         enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_CONTROL_REAL, byteArrayOf(1, 0, 2)))
     }
 
@@ -342,12 +349,28 @@ class RingBleManager(private val context: Context) {
         enqueue(YcProtocol.makeFindDevicePacket(true))
     }
 
+    fun startMeasurement(type: Int) {
+        if (_connectionState.value != ConnectionState.READY) return
+        enqueue(YcProtocol.makeStartMeasurementPacket(true, type))
+    }
+
+    fun stopMeasurement(type: Int) {
+        if (_connectionState.value != ConnectionState.READY) return
+        enqueue(YcProtocol.makeStartMeasurementPacket(false, type))
+    }
+
     fun toggleRealTimeHeart(start: Boolean) {
-        if (start) {
-            YcProtocol.makeStartHeartPackets().forEach { enqueue(it) }
-        } else {
-            YcProtocol.makeStopHeartPackets().forEach { enqueue(it) }
-        }
+        enqueue(YcProtocol.makeStartMeasurementPacket(start, YcProtocol.MEASURE_TYPE_HR))
+    }
+
+    fun startTempMeasurement() {
+        if (_connectionState.value != ConnectionState.READY) return
+        enqueue(YcProtocol.makeStartTempPacket())
+    }
+
+    fun stopTempMeasurement() {
+        if (_connectionState.value != ConnectionState.READY) return
+        enqueue(YcProtocol.makeStopTempPacket())
     }
 
     fun startMeasureAll() {
@@ -355,23 +378,21 @@ class RingBleManager(private val context: Context) {
         _statusMessage.value = "Measuring vitals..."
         enqueue(YcProtocol.makeDeviceInfoPacket())
         enqueue(YcProtocol.makeNowStepPacket())
-        YcProtocol.makeStartHeartPackets().forEach { enqueue(it) }
-        YcProtocol.makeStartBpPackets().forEach { enqueue(it) }
-        enqueue(YcProtocol.makeStartTempPacket())
+        startMeasurement(YcProtocol.MEASURE_TYPE_BP)
     }
 
     fun pollLiveVitals() {
         if (_connectionState.value != ConnectionState.READY) return
-        enqueue(YcProtocol.makeCurrentHrPacket())
-        enqueue(YcProtocol.makeCurrentBpPacket())
+        enqueue(YcProtocol.makeAllRealDataPacket())
         enqueue(YcProtocol.makeCurrentTempPacket())
     }
 
     fun stopMeasureAll() {
         if (_connectionState.value != ConnectionState.READY) return
-        YcProtocol.makeStopHeartPackets().forEach { enqueue(it) }
-        YcProtocol.makeStopBpPackets().forEach { enqueue(it) }
-        enqueue(YcProtocol.makeStopTempPacket())
+        stopMeasurement(YcProtocol.MEASURE_TYPE_HR)
+        stopMeasurement(YcProtocol.MEASURE_TYPE_BP)
+        stopMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
+        stopTempMeasurement()
         syncAllData()
     }
 
@@ -611,45 +632,144 @@ class RingBleManager(private val context: Context) {
                 completeCurrentCommand()
             }
             3 -> {
-                // App control ACK (e.g. AppHeartSwitch, AppFindDevice)
+                // App control ACK (e.g. AppStartMeasurement 0x032F, AppFindDevice)
                 completeCurrentCommand()
             }
+            4 -> handleDeviceToAppPacket(key, payload)
             5 -> handleHealthPacket(key, payload)
             6 -> handleRealPacket(key, payload)
             else -> completeCurrentCommand()
         }
     }
 
+    private fun handleDeviceToAppPacket(key: Int, payload: ByteArray) {
+        // SDK v1.28.02 sends an ACK packet [cmdId, [0]] for device-to-app control messages
+        sendNoResponseAck(YcProtocol.makeDevToAppAckPacket(0x0400 or key, 0))
+        when (key) {
+            14 -> if (payload.size >= 2) {
+                val measureType = payload[0].toInt() and 0xFF
+                val result = payload[1].toInt() and 0xFF
+                _measurementCompleted.tryEmit(measureType to result)
+            }
+            19 -> if (payload.size >= 4) {
+                val type = payload[0].toInt() and 0xFF
+                val now = System.currentTimeMillis()
+                when (type) {
+                    0 -> {
+                        val hr = payload[2].toInt() and 0xFF
+                        if (hr in 30..220) {
+                            _liveHeartRate.value = hr
+                            _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, heartRate = hr)))
+                        }
+                    }
+                    1 -> {
+                        val sbp = payload[2].toInt() and 0xFF
+                        val dbp = payload[3].toInt() and 0xFF
+                        if (sbp in 60..240 && dbp in 30..150) {
+                            _liveBp.value = sbp to dbp
+                            _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, systolicBp = sbp, diastolicBp = dbp)))
+                        }
+                    }
+                    2 -> {
+                        val spo2 = payload[2].toInt() and 0xFF
+                        if (spo2 in 70..100) {
+                            _liveSpo2.value = spo2
+                            _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, spo2 = spo2)))
+                        }
+                    }
+                    3 -> {
+                        val resp = payload[2].toInt() and 0xFF
+                        if (resp in 5..60) {
+                            _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, respiratoryRate = resp)))
+                        }
+                    }
+                    4 -> {
+                        val temp = YcProtocol.parseTempPair(payload[2].toInt() and 0xFF, payload[3].toInt() and 0xFF)
+                        if (temp > 0f) {
+                            _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, temperatureC = temp)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun handleGetPacket(key: Int, payload: ByteArray) {
+        val now = System.currentTimeMillis()
         when (key) {
             0 -> YcProtocol.parseDeviceInfo(payload)?.let { _deviceInfo.value = it }
             5 -> if (payload.size >= 2) {
                 val hr = payload[1].toInt() and 0xFF
                 if (hr in 30..220) {
                     _liveHeartRate.value = hr
-                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = System.currentTimeMillis(), heartRate = hr)))
+                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, heartRate = hr)))
                 }
             }
             6 -> if (payload.size >= 3) {
-                val sbp = payload[1].toInt() and 0xFF
-                val dbp = payload[2].toInt() and 0xFF
+                // TK5 returns payload[1]=DBP, payload[2]=SBP
+                val a = payload[1].toInt() and 0xFF
+                val b = payload[2].toInt() and 0xFF
+                val dbp = minOf(a, b)
+                val sbp = maxOf(a, b)
                 if (sbp in 60..240 && dbp in 30..150) {
                     _liveBp.value = sbp to dbp
-                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = System.currentTimeMillis(), systolicBp = sbp, diastolicBp = dbp)))
+                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, systolicBp = sbp, diastolicBp = dbp)))
                 }
             }
             12 -> YcProtocol.parseNowStep(payload)?.let { _liveActivity.value = it }
             14 -> if (payload.size >= 2) {
-                val tInt = payload[0].toInt() and 0xFF
-                val tFrac = payload[1].toInt() and 0xFF
-                if (tInt in 25..45 && tFrac in 0..9) {
-                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = System.currentTimeMillis(), temperatureC = tInt + tFrac / 10f)))
+                val temp = YcProtocol.parseTempPair(payload[0].toInt() and 0xFF, payload[1].toInt() and 0xFF)
+                if (temp > 0f) {
+                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, temperatureC = temp)))
+                }
+            }
+            17 -> if (payload.size >= 2) {
+                val spo2 = payload[1].toInt() and 0xFF
+                if (spo2 in 70..100) {
+                    _liveSpo2.value = spo2
+                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, spo2 = spo2)))
+                }
+            }
+            32 -> if (payload.size >= 14) {
+                val hr = payload[0].toInt() and 0xFF
+                val sbp = payload[1].toInt() and 0xFF
+                val dbp = payload[2].toInt() and 0xFF
+                val spo2 = payload[3].toInt() and 0xFF
+                val resp = payload[4].toInt() and 0xFF
+                val temp = YcProtocol.parseTempPair(payload[5].toInt() and 0xFF, payload[6].toInt() and 0xFF)
+                val steps = (payload[7].toInt() and 0xFF) or
+                    ((payload[8].toInt() and 0xFF) shl 8) or
+                    ((payload[9].toInt() and 0xFF) shl 16)
+                val cal = (payload[10].toInt() and 0xFF) or ((payload[11].toInt() and 0xFF) shl 8)
+                val dist = (payload[12].toInt() and 0xFF) or ((payload[13].toInt() and 0xFF) shl 8)
+                if (steps > 0 || cal > 0 || dist > 0) {
+                    _liveActivity.value = LiveActivity(steps = steps, caloriesKcal = cal, distanceMeters = dist)
+                }
+                if (hr in 30..220) _liveHeartRate.value = hr
+                if (spo2 in 70..100) _liveSpo2.value = spo2
+                if (sbp in 60..240 && dbp in 30..150 && sbp > dbp) _liveBp.value = sbp to dbp
+                if (hr in 30..220 || spo2 in 70..100 || (sbp in 60..240 && dbp in 30..150) || temp > 0f || resp in 5..60) {
+                    _historySamples.tryEmit(
+                        listOf(
+                            HealthSample(
+                                timestampMs = now,
+                                steps = steps,
+                                heartRate = if (hr in 30..220) hr else 0,
+                                spo2 = if (spo2 in 70..100) spo2 else 0,
+                                systolicBp = if (sbp in 60..240 && dbp in 30..150 && sbp > dbp) sbp else 0,
+                                diastolicBp = if (sbp in 60..240 && dbp in 30..150 && sbp > dbp) dbp else 0,
+                                respiratoryRate = if (resp in 5..60) resp else 0,
+                                temperatureC = temp
+                            )
+                        )
+                    )
                 }
             }
         }
     }
 
     private fun handleRealPacket(key: Int, payload: ByteArray) {
+        val now = System.currentTimeMillis()
         when (key) {
             0 -> if (payload.size >= 6) {
                 val steps = (payload[0].toInt() and 0xFF) or ((payload[1].toInt() and 0xFF) shl 8)
@@ -661,29 +781,77 @@ class RingBleManager(private val context: Context) {
                 val hr = payload[0].toInt() and 0xFF
                 if (hr in 30..220) {
                     _liveHeartRate.value = hr
-                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = System.currentTimeMillis(), heartRate = hr)))
+                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, heartRate = hr)))
                 }
             }
             2 -> if (payload.isNotEmpty()) {
                 val spo2 = payload[0].toInt() and 0xFF
                 if (spo2 in 70..100) {
                     _liveSpo2.value = spo2
-                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = System.currentTimeMillis(), spo2 = spo2)))
+                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, spo2 = spo2)))
                 }
             }
             3 -> if (payload.size >= 3) {
-                val dbp = payload[0].toInt() and 0xFF
-                val sbp = payload[1].toInt() and 0xFF
+                // DataUnpack.unpackRealBloodData: bArr[0]=SBP, bArr[1]=DBP, bArr[2]=HR, bArr[3]=HRV, bArr[4]=SpO2, bArr[5..6]=Temp
+                val sbp = payload[0].toInt() and 0xFF
+                val dbp = payload[1].toInt() and 0xFF
                 val hr = payload[2].toInt() and 0xFF
-                _liveBp.value = sbp to dbp
+                val hrv = if (payload.size > 3) (payload[3].toInt() and 0xFF) else 0
+                val spo2 = if (payload.size > 4) (payload[4].toInt() and 0xFF) else 0
+                val temp = if (payload.size > 6) {
+                    YcProtocol.parseTempPair(payload[5].toInt() and 0xFF, payload[6].toInt() and 0xFF)
+                } else 0f
+                val validBp = sbp in 60..240 && dbp in 30..150 && sbp > dbp
+                if (validBp) _liveBp.value = sbp to dbp
                 if (hr in 30..220) _liveHeartRate.value = hr
+                if (spo2 in 70..100) _liveSpo2.value = spo2
                 _historySamples.tryEmit(
                     listOf(
                         HealthSample(
-                            timestampMs = System.currentTimeMillis(),
+                            timestampMs = now,
                             heartRate = if (hr in 30..220) hr else 0,
-                            systolicBp = sbp,
-                            diastolicBp = dbp
+                            spo2 = if (spo2 in 70..100) spo2 else 0,
+                            systolicBp = if (validBp) sbp else 0,
+                            diastolicBp = if (validBp) dbp else 0,
+                            hrv = if (hrv in 1..250) hrv else 0,
+                            temperatureC = temp
+                        )
+                    )
+                )
+            }
+            7 -> if (payload.isNotEmpty()) {
+                val resp = payload[0].toInt() and 0xFF
+                if (resp in 5..60) {
+                    _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, respiratoryRate = resp)))
+                }
+            }
+            10 -> if (payload.size >= 14) {
+                val steps = (payload[0].toInt() and 0xFF) or
+                    ((payload[1].toInt() and 0xFF) shl 8) or
+                    ((payload[2].toInt() and 0xFF) shl 16)
+                val dist = (payload[3].toInt() and 0xFF) or ((payload[4].toInt() and 0xFF) shl 8)
+                val cal = (payload[5].toInt() and 0xFF) or ((payload[6].toInt() and 0xFF) shl 8)
+                val hr = payload[7].toInt() and 0xFF
+                val sbp = payload[8].toInt() and 0xFF
+                val dbp = payload[9].toInt() and 0xFF
+                val spo2 = payload[10].toInt() and 0xFF
+                val resp = payload[11].toInt() and 0xFF
+                val temp = YcProtocol.parseTempPair(payload[12].toInt() and 0xFF, payload[13].toInt() and 0xFF)
+                if (steps > 0 || cal > 0 || dist > 0) _liveActivity.value = LiveActivity(steps, cal, dist)
+                if (hr in 30..220) _liveHeartRate.value = hr
+                if (spo2 in 70..100) _liveSpo2.value = spo2
+                if (sbp in 60..240 && dbp in 30..150 && sbp > dbp) _liveBp.value = sbp to dbp
+                _historySamples.tryEmit(
+                    listOf(
+                        HealthSample(
+                            timestampMs = now,
+                            steps = steps,
+                            heartRate = if (hr in 30..220) hr else 0,
+                            spo2 = if (spo2 in 70..100) spo2 else 0,
+                            systolicBp = if (sbp in 60..240 && dbp in 30..150 && sbp > dbp) sbp else 0,
+                            diastolicBp = if (sbp in 60..240 && dbp in 30..150 && sbp > dbp) dbp else 0,
+                            respiratoryRate = if (resp in 5..60) resp else 0,
+                            temperatureC = temp
                         )
                     )
                 )
@@ -693,33 +861,28 @@ class RingBleManager(private val context: Context) {
 
     private fun handleHealthPacket(key: Int, payload: ByteArray) {
         when (key) {
-            2, 4, 6, 8, 9 -> {
+            2, 4, 6, 8, 9, 26, 28, 30, 32, 41, 43, 45, 47, 49, 51 -> {
                 activeHistoryType = key
                 historyBuffer.reset()
                 historyParsed = false
-                if (payload.size <= 4) {
+                val minHeaderLen = if (key == 8 || key == 9) 8 else 9
+                if (payload.size <= minHeaderLen) {
                     expectedHistoryBytes = 0
                     _statusMessage.value = "Synced"
                     completeCurrentCommand()
-                } else if (payload.size >= 10) {
+                } else {
                     expectedHistoryBytes = (payload[6].toInt() and 0xFF) or
                         ((payload[7].toInt() and 0xFF) shl 8) or
                         ((payload[8].toInt() and 0xFF) shl 16) or
                         ((payload[9].toInt() and 0xFF) shl 24)
-                } else {
-                    expectedHistoryBytes = 0
+                    if (expectedHistoryBytes <= 0) {
+                        _statusMessage.value = "Synced"
+                        completeCurrentCommand()
+                    }
                 }
             }
-            17, 19, 21, 23, 24 -> {
+            17, 19, 21, 23, 24, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52 -> {
                 historyBuffer.write(payload)
-                if (expectedHistoryBytes > 0 && historyBuffer.size() >= expectedHistoryBytes && !historyParsed) {
-                    historyParsed = true
-                    val raw = historyBuffer.toByteArray()
-                    emitParsedHistory(raw)
-                    sendRawWrite(YcProtocol.makeHistoryBlockAckPacket(1))
-                    _statusMessage.value = "Synced"
-                    completeCurrentCommand()
-                }
             }
             128 -> {
                 if (!historyParsed && historyBuffer.size() > 0) {
@@ -728,13 +891,14 @@ class RingBleManager(private val context: Context) {
                         val expectedCrc = (payload[4].toInt() and 0xFF) or ((payload[5].toInt() and 0xFF) shl 8)
                         YcProtocol.crc16(raw) == expectedCrc
                     } else true
-                    sendRawWrite(YcProtocol.makeHistoryBlockAckPacket(if (crcOk) 0 else 4))
+                    sendNoResponseAck(YcProtocol.makeHistoryBlockAckPacket(if (crcOk) 0 else 4))
                     if (crcOk) emitParsedHistory(raw)
                 }
                 historyParsed = true
                 _statusMessage.value = "Synced"
                 completeCurrentCommand()
             }
+            else -> completeCurrentCommand()
         }
     }
 
@@ -744,6 +908,20 @@ class RingBleManager(private val context: Context) {
             6 -> YcProtocol.parseHistoryHeart(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
             8 -> YcProtocol.parseHistoryBlood(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
             4 -> YcProtocol.parseHistorySleep(raw).takeIf { it.isNotEmpty() }?.let { _sleepSessions.tryEmit(it) }
+            26 -> YcProtocol.parseHistorySpo2(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
+            30 -> YcProtocol.parseHistoryTemp(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
+            43 -> YcProtocol.parseHistoryMonitoring(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
+        }
+    }
+
+    private fun sendNoResponseAck(packet: ByteArray) {
+        scope.launch {
+            var waited = 0
+            while (isWriteBusy && waited < 500) {
+                delay(20L)
+                waited += 20
+            }
+            sendRawWrite(packet)
         }
     }
 

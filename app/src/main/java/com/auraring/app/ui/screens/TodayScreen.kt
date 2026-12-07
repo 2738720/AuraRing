@@ -73,7 +73,7 @@ fun TodayScreen(
     onMeasureAllNow: () -> Unit,
     onGoToRing: () -> Unit
 ) {
-    val latest = samples.lastOrNull()
+    val latestResp = samples.lastOrNull { it.respiratoryRate in 5..60 }?.respiratoryRate ?: 0
     val hrSeries = samples.map { it.heartRate }.filter { it > 0 }
     val stepProgress = (activity.steps.toFloat() / settings.stepGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
 
@@ -84,7 +84,7 @@ fun TodayScreen(
     val hrvGuide = MetricEvaluators.hrv(readiness.avgHrv)
     val tempGuide = MetricEvaluators.skinTemp(readiness.avgTempC, settings.celsiusTemp)
     val bpGuide = MetricEvaluators.bloodPressure(bp.first, bp.second)
-    val respGuide = MetricEvaluators.respiratoryRate(latest?.respiratoryRate ?: 0)
+    val respGuide = MetricEvaluators.respiratoryRate(latestResp)
     val vo2Guide = MetricEvaluators.vo2Max(readiness.vo2Max)
     val stressGuide = MetricEvaluators.stressIndex(readiness.stressScore)
     val mapGuide = MetricEvaluators.mapPressure(readiness.mapMmHg, readiness.pulsePressure)
@@ -134,8 +134,9 @@ fun TodayScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = when {
-                                readiness.restingHr > 0 -> "Resting HR ${readiness.restingHr} bpm · HRV ${readiness.avgHrv} ms"
-                                connectionState == ConnectionState.READY -> "Tap Measure HR or wear ring to build baseline"
+                                readiness.restingHr > 0 && readiness.avgHrv > 0 -> "Resting HR ${readiness.restingHr} bpm · HRV ${readiness.avgHrv} ms"
+                                readiness.restingHr > 0 -> "Resting HR ${readiness.restingHr} bpm"
+                                connectionState == ConnectionState.READY -> "Tap Measure All or wear ring to build baseline"
                                 else -> "Pair your ring to start tracking"
                             },
                             style = MaterialTheme.typography.bodyMedium,
@@ -274,7 +275,7 @@ fun TodayScreen(
                     )
                     VitalTile(
                         title = "Resp. Rate",
-                        value = if ((latest?.respiratoryRate ?: 0) > 0) "${latest?.respiratoryRate}" else "--",
+                        value = if (latestResp > 0) "$latestResp" else "--",
                         unit = "br/m",
                         guide = respGuide,
                         onClick = { selectedGuide = respGuide },

@@ -37,6 +37,7 @@ object YcProtocol {
     const val CMD_GET_NOW_STEP = 0x020C       // 524
     const val CMD_GET_HISTORY_OUTLINE = 0x020D // 525
     const val CMD_GET_REAL_TEMP = 0x020E      // 526
+    const val CMD_GET_ALL_REAL_DATA = 0x0220  // 544
 
     const val CMD_APP_FIND_DEVICE = 0x0300    // 768
     const val CMD_APP_HEART_SWITCH = 0x0301   // 769
@@ -46,18 +47,36 @@ object YcProtocol {
     const val CMD_APP_PPG_HZ = 0x030F         // 783
     const val CMD_APP_SPO2_SWITCH = 0x0310    // 784
     const val CMD_APP_REAL_TEMP = 0x0318      // 792
+    const val CMD_APP_START_MEASUREMENT = 0x032F // 815
+
+    const val CMD_DEV_MEASUREMENT_RESULT = 0x040E    // 1038
+    const val CMD_DEV_MEASUR_STATUS_RESULTS = 0x0413 // 1043
 
     const val CMD_HEALTH_SPORT = 0x0502       // 1282
     const val CMD_HEALTH_SLEEP = 0x0504       // 1284
     const val CMD_HEALTH_HEART = 0x0506       // 1286
     const val CMD_HEALTH_BLOOD = 0x0508       // 1288
     const val CMD_HEALTH_ALL = 0x0509         // 1289
+    const val CMD_HEALTH_SPO2 = 0x051A        // 1306
+    const val CMD_HEALTH_TEMP = 0x051E        // 1310
+    const val CMD_HEALTH_MONITORING = 0x052B  // 1323
     const val CMD_HEALTH_BLOCK = 0x0580       // 1408
 
     const val CMD_REAL_SPORT = 0x0600         // 1536
     const val CMD_REAL_HEART = 0x0601         // 1537
     const val CMD_REAL_SPO2 = 0x0602          // 1538
     const val CMD_REAL_BLOOD = 0x0603         // 1539
+    const val CMD_REAL_RESP_RATE = 0x0607     // 1543
+    const val CMD_REAL_COMPREHENSIVE = 0x060A // 1546
+
+    // Measurement types for CMD_APP_START_MEASUREMENT (0x032F)
+    const val MEASURE_TYPE_HR = 0
+    const val MEASURE_TYPE_BP = 1
+    const val MEASURE_TYPE_SPO2 = 2
+    const val MEASURE_TYPE_RESP_RATE = 3
+    const val MEASURE_TYPE_BODY_TEMP = 4
+    const val MEASURE_TYPE_HRV = 10
+    const val MEASURE_TYPE_PRESSURE = 12
 
     fun crc16(data: ByteArray, length: Int = data.size): Int {
         var crc = 0xFFFF
@@ -111,13 +130,18 @@ object YcProtocol {
     fun makeCurrentHrPacket(): ByteArray = buildPacket(CMD_GET_CUR_HR, byteArrayOf(0x48, 0x52)) // "HR"
     fun makeCurrentBpPacket(): ByteArray = buildPacket(CMD_GET_CUR_BP, byteArrayOf(0x42, 0x50)) // "BP"
     fun makeCurrentTempPacket(): ByteArray = buildPacket(CMD_GET_REAL_TEMP)
+    fun makeAllRealDataPacket(): ByteArray = buildPacket(CMD_GET_ALL_REAL_DATA)
 
-    fun makeHistoryAllPacket(): ByteArray = buildPacket(CMD_HEALTH_ALL, byteArrayOf(1))
-    fun makeHistorySleepPacket(): ByteArray = buildPacket(CMD_HEALTH_SLEEP, byteArrayOf(1))
-    fun makeHistoryHeartPacket(): ByteArray = buildPacket(CMD_HEALTH_HEART, byteArrayOf(1))
-    fun makeHistorySportPacket(): ByteArray = buildPacket(CMD_HEALTH_SPORT, byteArrayOf(1))
-    fun makeHistoryBloodPacket(): ByteArray = buildPacket(CMD_HEALTH_BLOOD, byteArrayOf(1))
-    fun makeHistoryBlockAckPacket(code: Int = 1): ByteArray = buildPacket(CMD_HEALTH_BLOCK, byteArrayOf(code.toByte()))
+    fun makeHistoryAllPacket(): ByteArray = buildPacket(CMD_HEALTH_ALL)
+    fun makeHistorySleepPacket(): ByteArray = buildPacket(CMD_HEALTH_SLEEP)
+    fun makeHistoryHeartPacket(): ByteArray = buildPacket(CMD_HEALTH_HEART)
+    fun makeHistorySportPacket(): ByteArray = buildPacket(CMD_HEALTH_SPORT)
+    fun makeHistoryBloodPacket(): ByteArray = buildPacket(CMD_HEALTH_BLOOD)
+    fun makeHistorySpo2Packet(): ByteArray = buildPacket(CMD_HEALTH_SPO2)
+    fun makeHistoryTempPacket(): ByteArray = buildPacket(CMD_HEALTH_TEMP)
+    fun makeHistoryMonitoringPacket(): ByteArray = buildPacket(CMD_HEALTH_MONITORING)
+    fun makeHistoryBlockAckPacket(code: Int = 0): ByteArray = buildPacket(CMD_HEALTH_BLOCK, byteArrayOf(code.toByte()))
+    fun makeDevToAppAckPacket(cmdId: Int, status: Int = 0): ByteArray = buildPacket(cmdId, byteArrayOf(status.toByte()))
     fun makeFindDevicePacket(on: Boolean = true): ByteArray = buildPacket(CMD_APP_FIND_DEVICE, byteArrayOf(if (on) 1 else 0, 5, 1))
     fun makeHeartMonitorPacket(enable: Boolean, intervalMin: Int): ByteArray =
         buildPacket(CMD_SET_HEART_MONITOR, byteArrayOf(if (enable) 1 else 0, intervalMin.toByte()))
@@ -161,28 +185,26 @@ object YcProtocol {
             byteArrayOf(if (enabled) 1 else 0, startH.toByte(), 0, endH.toByte(), 0)
         )
 
+    fun makeStartMeasurementPacket(on: Boolean, type: Int): ByteArray =
+        buildPacket(CMD_APP_START_MEASUREMENT, byteArrayOf(if (on) 1 else 0, type.toByte()))
+
     fun makeStartHeartPackets(): List<ByteArray> = listOf(
-        buildPacket(CMD_APP_PPG_HZ, byteArrayOf(3, 1)),
-        buildPacket(CMD_APP_HEART_SWITCH, byteArrayOf(2)),
-        buildPacket(CMD_APP_CONTROL_REAL, byteArrayOf(1, 1, 1))
+        makeStartMeasurementPacket(true, MEASURE_TYPE_HR)
     )
 
     fun makeStopHeartPackets(): List<ByteArray> = listOf(
-        buildPacket(CMD_APP_HEART_SWITCH, byteArrayOf(0)),
-        buildPacket(CMD_APP_PPG_HZ, byteArrayOf(0, 0)),
-        buildPacket(CMD_APP_CONTROL_REAL, byteArrayOf(0, 1, 1))
+        makeStartMeasurementPacket(false, MEASURE_TYPE_HR)
     )
 
     fun makeStartBpPackets(): List<ByteArray> = listOf(
-        buildPacket(CMD_APP_BLOOD_SWITCH, byteArrayOf(2)),
-        buildPacket(CMD_APP_CONTROL_REAL, byteArrayOf(1, 3, 1))
+        makeStartMeasurementPacket(true, MEASURE_TYPE_BP)
     )
 
     fun makeStopBpPackets(): List<ByteArray> = listOf(
-        buildPacket(CMD_APP_BLOOD_SWITCH, byteArrayOf(0))
+        makeStartMeasurementPacket(false, MEASURE_TYPE_BP)
     )
 
-    fun makeStartTempPacket(): ByteArray = buildPacket(CMD_APP_REAL_TEMP, byteArrayOf(2))
+    fun makeStartTempPacket(): ByteArray = buildPacket(CMD_APP_REAL_TEMP, byteArrayOf(1))
     fun makeStopTempPacket(): ByteArray = buildPacket(CMD_APP_REAL_TEMP, byteArrayOf(0))
 
     fun makeRealTimeMeasurePacket(start: Boolean, type: Int = 1): ByteArray =
@@ -225,15 +247,15 @@ object YcProtocol {
             val tsMs = ((sec + SEC_FROM_2000) * 1000L) - tzOffset
             val steps = u16le(raw, i + 4)
             val hr = raw[i + 6].toInt() and 0xFF
-            val dbp = raw[i + 7].toInt() and 0xFF
-            val sbp = raw[i + 8].toInt() and 0xFF
+            val sbp = raw[i + 7].toInt() and 0xFF
+            val dbp = raw[i + 8].toInt() and 0xFF
             val spo2 = raw[i + 9].toInt() and 0xFF
             val resp = raw[i + 10].toInt() and 0xFF
             val hrv = raw[i + 11].toInt() and 0xFF
             val cvrr = raw[i + 12].toInt() and 0xFF
             val tempInt = raw[i + 13].toInt() and 0xFF
             val tempFrac = raw[i + 14].toInt() and 0xFF
-            val tempC = if (tempInt in 25..45 && tempFrac in 0..9) tempInt + (tempFrac / 10f) else 0f
+            val tempC = parseTempPair(tempInt, tempFrac)
             list.add(
                 HealthSample(
                     timestampMs = tsMs,
@@ -253,6 +275,11 @@ object YcProtocol {
         return list
     }
 
+    fun parseTempPair(tempInt: Int, tempFrac: Int): Float {
+        if (tempInt !in 25..45 || tempFrac == 0xFF) return 0f
+        return "$tempInt.$tempFrac".toFloatOrNull()?.takeIf { it in 25f..45f } ?: 0f
+    }
+
     fun parseHistoryBlood(raw: ByteArray): List<HealthSample> {
         val tzOffset = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
         val list = mutableListOf<HealthSample>()
@@ -260,12 +287,90 @@ object YcProtocol {
         while (i + 7 < raw.size) {
             val sec = u32le(raw, i)
             val tsMs = ((sec + SEC_FROM_2000) * 1000L) - tzOffset
-            val dbp = raw[i + 5].toInt() and 0xFF
-            val sbp = raw[i + 6].toInt() and 0xFF
+            val sbp = raw[i + 5].toInt() and 0xFF
+            val dbp = raw[i + 6].toInt() and 0xFF
+            val hr = raw[i + 7].toInt() and 0xFF
             if (sbp in 60..240 && dbp in 30..150) {
-                list.add(HealthSample(timestampMs = tsMs, systolicBp = sbp, diastolicBp = dbp))
+                list.add(
+                    HealthSample(
+                        timestampMs = tsMs,
+                        heartRate = if (hr in 30..220) hr else 0,
+                        systolicBp = sbp,
+                        diastolicBp = dbp
+                    )
+                )
             }
             i += 8
+        }
+        return list
+    }
+
+    fun parseHistorySpo2(raw: ByteArray): List<HealthSample> {
+        val tzOffset = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
+        val list = mutableListOf<HealthSample>()
+        var i = 0
+        while (i + 5 < raw.size) {
+            val sec = u32le(raw, i)
+            val tsMs = ((sec + SEC_FROM_2000) * 1000L) - tzOffset
+            val spo2 = raw[i + 5].toInt() and 0xFF
+            if (spo2 in 70..100) {
+                list.add(HealthSample(timestampMs = tsMs, spo2 = spo2))
+            }
+            i += 6
+        }
+        return list
+    }
+
+    fun parseHistoryTemp(raw: ByteArray): List<HealthSample> {
+        val tzOffset = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
+        val list = mutableListOf<HealthSample>()
+        var i = 0
+        while (i + 6 < raw.size) {
+            val sec = u32le(raw, i)
+            val tsMs = ((sec + SEC_FROM_2000) * 1000L) - tzOffset
+            val tInt = raw[i + 5].toInt() and 0xFF
+            val tFrac = raw[i + 6].toInt() and 0xFF
+            val tempC = parseTempPair(tInt, tFrac)
+            if (tempC > 0f) {
+                list.add(HealthSample(timestampMs = tsMs, temperatureC = tempC))
+            }
+            i += 7
+        }
+        return list
+    }
+
+    fun parseHistoryMonitoring(raw: ByteArray): List<HealthSample> {
+        val tzOffset = TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong()
+        val list = mutableListOf<HealthSample>()
+        var i = 0
+        while (i + 28 < raw.size) {
+            val sec = u32le(raw, i)
+            val tsMs = ((sec + SEC_FROM_2000) * 1000L) - tzOffset
+            val steps = u32le(raw, i + 4).toInt().coerceAtLeast(0)
+            val hr = raw[i + 8].toInt() and 0xFF
+            val sbp = raw[i + 9].toInt() and 0xFF
+            val dbp = raw[i + 10].toInt() and 0xFF
+            val spo2 = raw[i + 11].toInt() and 0xFF
+            val resp = raw[i + 12].toInt() and 0xFF
+            val hrv = raw[i + 13].toInt() and 0xFF
+            val cvrr = raw[i + 14].toInt() and 0xFF
+            val tInt = raw[i + 15].toInt() and 0xFF
+            val tFrac = raw[i + 16].toInt() and 0xFF
+            list.add(
+                HealthSample(
+                    timestampMs = tsMs,
+                    steps = steps,
+                    heartRate = hr,
+                    spo2 = spo2,
+                    systolicBp = sbp,
+                    diastolicBp = dbp,
+                    respiratoryRate = resp,
+                    hrv = hrv,
+                    cvrr = cvrr,
+                    temperatureC = parseTempPair(tInt, tFrac)
+                )
+            )
+            i += 29
         }
         return list
     }
@@ -308,9 +413,10 @@ object YcProtocol {
             val startSec = u32le(raw, i + 4)
             val endSec = u32le(raw, i + 8)
             val deepCount = u16le(raw, i + 12)
-            val lightCount = u16le(raw, i + 14)
-            val deepTotal = u16le(raw, i + 16)
-            val lightTotal = u16le(raw, i + 18)
+            val isNewFormat = deepCount == 0xFFFF
+            val lightCount = if (isNewFormat) 0 else u16le(raw, i + 14)
+            val deepSec = if (isNewFormat) u16le(raw, i + 16) else u16le(raw, i + 16) * 60
+            val lightSec = if (isNewFormat) u16le(raw, i + 18) else u16le(raw, i + 18) * 60
 
             val segments = mutableListOf<SleepSegment>()
             var segIdx = i + 20
@@ -337,14 +443,19 @@ object YcProtocol {
                 segIdx += 8
             }
 
+            val deepMin = (deepSec / 60).takeIf { it > 0 }
+                ?: (segments.filter { it.type == SleepStageType.DEEP }.sumOf { it.durationSec } / 60)
+            val lightMin = (lightSec / 60).takeIf { it > 0 }
+                ?: (segments.filter { it.type == SleepStageType.LIGHT }.sumOf { it.durationSec } / 60)
+
             sessions.add(
                 SleepSession(
                     startTimeMs = ((startSec + SEC_FROM_2000) * 1000L) - tzOffset,
                     endTimeMs = ((endSec + SEC_FROM_2000) * 1000L) - tzOffset,
-                    deepMinutes = deepTotal,
-                    lightMinutes = lightTotal,
-                    deepCount = deepCount,
-                    lightCount = lightCount,
+                    deepMinutes = deepMin,
+                    lightMinutes = lightMin,
+                    deepCount = if (isNewFormat) segments.count { it.type == SleepStageType.DEEP } else deepCount,
+                    lightCount = if (isNewFormat) segments.count { it.type == SleepStageType.LIGHT } else lightCount,
                     segments = segments
                 )
             )

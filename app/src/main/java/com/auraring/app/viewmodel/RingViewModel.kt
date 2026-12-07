@@ -49,7 +49,7 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     private val _batteryNotifEnabled = MutableStateFlow(store.isBatteryNotifEnabled())
     val batteryNotifEnabled: StateFlow<Boolean> = _batteryNotifEnabled.asStateFlow()
 
-    private val _samples = MutableStateFlow(store.loadRecentSamples())
+    private val _samples = MutableStateFlow(normalizeSamples(store.loadRecentSamples()))
     private val _sleepSessions = MutableStateFlow(store.loadSleepSessions())
     private val _settings = MutableStateFlow(store.loadSettings())
     val settings: StateFlow<RingSettings> = _settings.asStateFlow()
@@ -124,6 +124,8 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     val measureAllSecondsLeft: StateFlow<Int> = _measureAllSecondsLeft.asStateFlow()
 
     private var measureAllJob: Job? = null
+    @Volatile private var activePhaseDone = false
+    @Volatile private var activePhaseType = -1
 
     private val _isWorkoutActive = MutableStateFlow(false)
     val isWorkoutActive: StateFlow<Boolean> = _isWorkoutActive.asStateFlow()
@@ -150,8 +152,20 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             ble.historySamples.collect { incoming ->
-                store.upsertSamples(incoming)
-                _samples.value = store.loadRecentSamples()
+                val clean = normalizeSamples(incoming)
+                store.upsertSamples(clean)
+                _samples.value = normalizeSamples(store.loadRecentSamples())
+            }
+        }
+        viewModelScope.launch {
+            ble.measurementCompleted.collect { (measureType, result) ->
+                if (measureType == activePhaseType && result in 1..2) {
+                    activePhaseDone = true
+                }
+                if (_isMeasuring.value && _measureAllSecondsLeft.value == 0 && measureType == YcProtocol.MEASURE_TYPE_HR) {
+                    delay(300L)
+                    if (_isMeasuring.value) ble.toggleRealTimeHeart(true)
+                }
             }
         }
         viewModelScope.launch {
@@ -286,40 +300,67 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleMeasure() {
         val next = !_isMeasuring.value
         _isMeasuring.value = next
-        ble.toggleRealTimeHeart(next)
-        if (next) {
+        if (!next) {
             measureAllJob?.cancel()
-            measureAllJob = viewModelScope.launch {
-                while (_isMeasuring.value) {
-                    delay(3000L)
-                    if (_isMeasuring.value) ble.pollLiveVitals()
-                }
-            }
-        } else {
-            measureAllJob?.cancel()
+            _measureAllSecondsLeft.value = 0
         }
+        ble.toggleRealTimeHeart(next)
     }
 
     fun toggleMeasureAllNow() {
         if (_measureAllSecondsLeft.value > 0) {
             measureAllJob?.cancel()
+            activePhaseType = -1
             _measureAllSecondsLeft.value = 0
             _isMeasuring.value = false
             ble.stopMeasureAll()
             return
         }
         _isMeasuring.value = true
-        ble.startMeasureAll()
         measureAllJob?.cancel()
         measureAllJob = viewModelScope.launch {
-            for (sec in 20 downTo 1) {
-                _measureAllSecondsLeft.value = sec
-                if (sec % 4 == 0) ble.pollLiveVitals()
-                delay(1000L)
+            try {
+                // Phase 1 (up to 18s): Green optical LED -> Blood Pressure, Heart Rate & HRV
+                var totalRemaining = 40
+                activePhaseType = YcProtocol.MEASURE_TYPE_BP
+                activePhaseDone = false
+                ble.startMeasurement(YcProtocol.MEASURE_TYPE_BP)
+                for (i in 0 until 18) {
+                    if (activePhaseDone) break
+                    _measureAllSecondsLeft.value = totalRemaining--
+                    delay(1000L)
+                }
+                if (!activePhaseDone) ble.stopMeasurement(YcProtocol.MEASURE_TYPE_BP)
+                delay(300L)
+
+                // Phase 2 (up to 16s): Red/IR optical LED -> Blood Oxygen (SpO2)
+                activePhaseType = YcProtocol.MEASURE_TYPE_SPO2
+                activePhaseDone = false
+                ble.startMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
+                for (i in 0 until 16) {
+                    if (activePhaseDone) break
+                    _measureAllSecondsLeft.value = totalRemaining.coerceAtLeast(1)
+                    totalRemaining--
+                    delay(1000L)
+                }
+                if (!activePhaseDone) ble.stopMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
+                delay(300L)
+
+                // Phase 3 (6s): Skin Temperature + All Real Data Poll
+                activePhaseType = -1
+                ble.startTempMeasurement()
+                for (sec in 6 downTo 1) {
+                    _measureAllSecondsLeft.value = sec
+                    if (sec == 4 || sec == 2) ble.pollLiveVitals()
+                    delay(1000L)
+                }
+                ble.stopTempMeasurement()
+                ble.syncAllData()
+            } finally {
+                activePhaseType = -1
+                _measureAllSecondsLeft.value = 0
+                _isMeasuring.value = false
             }
-            _measureAllSecondsLeft.value = 0
-            _isMeasuring.value = false
-            ble.stopMeasureAll()
         }
     }
 
@@ -436,35 +477,38 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         val hrs = samples.map { it.heartRate }.filter { it in 35..180 }
-        // Use lowest 20th percentile as resting HR proxy for higher accuracy
+        // Lowest 20th percentile resting HR when actually measured
         val sortedHrs = hrs.sorted()
         val restingHr = if (sortedHrs.isNotEmpty()) {
             sortedHrs.take((sortedHrs.size / 5).coerceAtLeast(1)).average().roundToInt()
-        } else 62
+        } else 0
 
-        val avgHrv = samples.map { it.hrv }.filter { it > 0 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 48
-        val avgSpo2 = samples.map { it.spo2 }.filter { it in 80..100 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 98
+        val avgHrv = samples.map { it.hrv }.filter { it > 0 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 0
+        val avgSpo2 = samples.map { it.spo2 }.filter { it in 80..100 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 0
         val temps = samples.map { it.temperatureC }.filter { it in 30f..42f }
-        val avgTemp = temps.average().takeIf { !it.isNaN() }?.toFloat() ?: 36.4f
-        val latestTemp = temps.lastOrNull() ?: avgTemp
-        val tempDelta = latestTemp - avgTemp
+        val avgTemp = temps.average().takeIf { !it.isNaN() }?.toFloat() ?: 0f
+        val latestTemp = temps.lastOrNull() ?: 0f
+        val tempDelta = if (avgTemp > 0f && latestTemp > 0f) latestTemp - avgTemp else 0f
 
-        // Uth-Sorensen-Overgaard-Pedersen VO2 Max estimate: 15.3 * (HRmax / HRrest), Tanaka HRmax = 208 - 0.7 * age
+        // Uth-Sorensen-Overgaard-Pedersen VO2 Max estimate only when real resting HR exists
         val hrMax = 208f - (0.7f * cfg.age.coerceIn(15, 90))
-        val vo2Max = if (restingHr > 35) (15.3f * (hrMax / restingHr)).coerceIn(20f, 85f) else 0f
+        val vo2Max = if (restingHr in 35..180) (15.3f * (hrMax / restingHr)).coerceIn(20f, 85f) else 0f
 
         // Mean Arterial Pressure & Pulse Pressure from latest valid BP
-        val lastBp = samples.lastOrNull { it.systolicBp in 70..220 && it.diastolicBp in 40..140 }
+        val lastBp = samples.lastOrNull { it.systolicBp in 70..220 && it.diastolicBp in 40..140 && it.systolicBp > it.diastolicBp }
         val mapMmHg = if (lastBp != null) {
             lastBp.diastolicBp + ((lastBp.systolicBp - lastBp.diastolicBp) / 3f).roundToInt()
         } else 0
         val pulsePressure = if (lastBp != null) (lastBp.systolicBp - lastBp.diastolicBp) else 0
 
-        // Autonomic Stress Index (0-100, lower is calmer) from HRV & HR elevation
-        val latestHr = hrs.lastOrNull() ?: restingHr
-        val hrElevation = (latestHr - restingHr).coerceAtLeast(0)
-        val stressScore = (100f - (avgHrv * 1.15f) + (hrElevation * 0.7f)).roundToInt().coerceIn(5, 98)
+        // Autonomic Stress Index (0-100, lower is calmer) only when real HRV & HR exist
+        val stressScore = if (avgHrv > 0 && restingHr > 0) {
+            val latestHr = hrs.lastOrNull() ?: restingHr
+            val hrElevation = (latestHr - restingHr).coerceAtLeast(0)
+            (100f - (avgHrv * 1.15f) + (hrElevation * 0.7f)).roundToInt().coerceIn(5, 98)
+        } else 0
         val stressLabel = when {
+            stressScore == 0 -> "--"
             stressScore < 30 -> "Calm"
             stressScore < 55 -> "Balanced"
             stressScore < 75 -> "Moderate"
@@ -475,13 +519,33 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
         val sleepGoalMin = cfg.sleepGoalHours * 60
         val sleepDebtMin = if (lastSleep != null) (sleepGoalMin - lastSleep.totalMinutes).coerceAtLeast(0) else 0
 
-        val sleepScore = lastSleep?.sleepScore ?: 78
-        val hrvBonus = ((avgHrv - 30) * 0.5f).coerceIn(0f, 20f)
-        val spo2Bonus = if (avgSpo2 >= 96) 15f else 8f
-        val hrBonus = if (restingHr in 45..70) 15f else 8f
-        val score = ((sleepScore * 0.5f) + hrvBonus + spo2Bonus + hrBonus).roundToInt().coerceIn(0, 100)
+        // Compute Readiness only from non-missing real components
+        var weightSum = 0f
+        var weightedPts = 0f
+        if (lastSleep != null) {
+            weightedPts += lastSleep.sleepScore * 0.50f
+            weightSum += 0.50f
+        }
+        if (avgHrv > 0) {
+            val hrvScore = (((avgHrv - 20f) / 60f) * 100f).coerceIn(30f, 100f)
+            weightedPts += hrvScore * 0.25f
+            weightSum += 0.25f
+        }
+        if (avgSpo2 > 0) {
+            weightedPts += (if (avgSpo2 >= 96) 95f else 65f) * 0.125f
+            weightSum += 0.125f
+        }
+        if (restingHr > 0) {
+            weightedPts += (if (restingHr in 45..70) 95f else 65f) * 0.125f
+            weightSum += 0.125f
+        }
+
+        val score = if (weightSum > 0f && (lastSleep != null || restingHr > 0 || avgHrv > 0)) {
+            (weightedPts / weightSum).roundToInt().coerceIn(0, 100)
+        } else 0
 
         val label = when {
+            score == 0 -> "No Data"
             score >= 85 -> "Optimal"
             score >= 70 -> "Good"
             score >= 55 -> "Fair"
@@ -568,6 +632,14 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
                 segments = segments
             )
         )
+    }
+
+    private fun normalizeSamples(samples: List<HealthSample>): List<HealthSample> = samples.map { s ->
+        if (s.systolicBp in 30..140 && s.diastolicBp in 70..240 && s.systolicBp < s.diastolicBp) {
+            s.copy(systolicBp = s.diastolicBp, diastolicBp = s.systolicBp)
+        } else {
+            s
+        }
     }
 
     override fun onCleared() {
