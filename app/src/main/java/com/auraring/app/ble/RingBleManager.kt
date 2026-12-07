@@ -1,5 +1,6 @@
 package com.auraring.app.ble
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -13,8 +14,12 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.auraring.app.model.ConnectionState
 import com.auraring.app.model.HealthSample
 import com.auraring.app.model.LiveActivity
@@ -41,6 +46,7 @@ class RingBleManager(private val context: Context) {
 
     private val tag = "AuraRingBLE"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val adapter: BluetoothAdapter? get() = bluetoothManager.adapter
@@ -55,7 +61,6 @@ class RingBleManager(private val context: Context) {
     private var scanJob: Job? = null
     private var batteryPollJob: Job? = null
 
-    // History reassembly buffer
     private var activeHistoryType = 0
     private val historyBuffer = ByteArrayOutputStream()
 
@@ -92,10 +97,55 @@ class RingBleManager(private val context: Context) {
     private val _sleepSessions = MutableSharedFlow<List<SleepSession>>(extraBufferCapacity = 8)
     val sleepSessions: SharedFlow<List<SleepSession>> = _sleepSessions.asSharedFlow()
 
-    private val _statusMessage = MutableStateFlow("Ready to connect")
+    private val _statusMessage = MutableStateFlow("Tap Scan to find your ring")
     val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
 
     private val scanMap = LinkedHashMap<String, ScannedRing>()
+
+    fun hasScanPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    fun hasConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun seedBondedAndConnectedDevices() {
+        if (!hasConnectPermission()) return
+        try {
+            val paired = adapter?.bondedDevices.orEmpty()
+            val connectedGatt = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT)
+            synchronized(scanMap) {
+                for (dev in (connectedGatt + paired)) {
+                    val addr = dev.address ?: continue
+                    if (!scanMap.containsKey(addr)) {
+                        val name = dev.name?.takeIf { it.isNotBlank() } ?: "Paired Device ($addr)"
+                        scanMap[addr] = ScannedRing(
+                            name = name,
+                            address = addr,
+                            rssi = -50,
+                            isYcCompatible = name.contains("ring", ignoreCase = true) ||
+                                name.contains("smart", ignoreCase = true) ||
+                                name.contains("yc", ignoreCase = true)
+                        )
+                    }
+                }
+                _scannedRings.value = scanMap.values.sortedWith(
+                    compareByDescending<ScannedRing> { it.isYcCompatible }.thenByDescending { it.rssi }
+                )
+            }
+        } catch (e: SecurityException) {
+            Log.w(tag, "Cannot read bonded devices: ${e.message}")
+        }
+    }
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -105,9 +155,15 @@ class RingBleManager(private val context: Context) {
             val hex = rawBytes?.joinToString("") { "%02X".format(it) } ?: ""
             val isYc = hex.contains("1078") || hex.contains("6641") ||
                 result.scanRecord?.serviceUuids?.any { it.uuid == YcProtocol.SERVICE_UUID } == true
-            val name = device.name?.takeIf { it.isNotBlank() }
+
+            val safeName = try {
+                if (hasConnectPermission()) device.name else null
+            } catch (_: SecurityException) {
+                null
+            }
+            val name = safeName?.takeIf { it.isNotBlank() }
                 ?: result.scanRecord?.deviceName?.takeIf { it.isNotBlank() }
-                ?: if (isYc) "Smart Ring ($addr)" else "BLE Device"
+                ?: if (isYc) "Smart Ring ($addr)" else "BLE Device ($addr)"
 
             synchronized(scanMap) {
                 scanMap[addr] = ScannedRing(
@@ -129,21 +185,39 @@ class RingBleManager(private val context: Context) {
     }
 
     fun startScan(durationMs: Long = 12_000L) {
-        val scanner = adapter?.bluetoothLeScanner
-        if (scanner == null || adapter?.isEnabled != true) {
-            _statusMessage.value = "Please enable Bluetooth first"
+        if (!hasScanPermission()) {
+            _statusMessage.value = "Bluetooth scan permission required"
             return
         }
+        val btAdapter = adapter
+        if (btAdapter == null || !btAdapter.isEnabled) {
+            _statusMessage.value = "Please turn on Bluetooth"
+            return
+        }
+        val scanner = btAdapter.bluetoothLeScanner
+        if (scanner == null) {
+            _statusMessage.value = "Bluetooth LE scanner unavailable"
+            return
+        }
+
         stopScan()
         synchronized(scanMap) { scanMap.clear() }
-        _scannedRings.value = emptyList()
+        seedBondedAndConnectedDevices()
+
         _connectionState.value = ConnectionState.SCANNING
-        _statusMessage.value = "Scanning for your smart ring..."
+        _statusMessage.value = "Scanning nearby Bluetooth devices..."
 
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
-        scanner.startScan(null, settings, scanCallback)
+
+        try {
+            scanner.startScan(null, settings, scanCallback)
+        } catch (e: SecurityException) {
+            _connectionState.value = ConnectionState.DISCONNECTED
+            _statusMessage.value = "Permission denied: ${e.message}"
+            return
+        }
 
         scanJob = scope.launch {
             delay(durationMs)
@@ -155,31 +229,57 @@ class RingBleManager(private val context: Context) {
         scanJob?.cancel()
         scanJob = null
         try {
-            adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+            if (hasScanPermission()) {
+                adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+            }
         } catch (_: Throwable) {
         }
         if (_connectionState.value == ConnectionState.SCANNING) {
             _connectionState.value = ConnectionState.DISCONNECTED
-            _statusMessage.value = if (_scannedRings.value.isEmpty()) "No devices found" else "Select your ring to connect"
+            _statusMessage.value = if (_scannedRings.value.isEmpty()) "No BLE devices found" else "Select your ring to connect"
         }
     }
 
     fun connect(address: String, name: String? = null) {
+        if (!hasConnectPermission()) {
+            _statusMessage.value = "Bluetooth connect permission required"
+            return
+        }
         stopScan()
-        val device: BluetoothDevice = adapter?.getRemoteDevice(address) ?: run {
+        val device: BluetoothDevice = try {
+            adapter?.getRemoteDevice(address)
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: run {
             _statusMessage.value = "Invalid Bluetooth address"
             return
         }
-        disconnect()
+
+        disconnectInternal(resetStatus = false)
         _connectionState.value = ConnectionState.CONNECTING
         _connectedAddress.value = address
-        _connectedName.value = name ?: device.name ?: "Smart Ring"
+        _connectedName.value = name ?: "Smart Ring"
         _statusMessage.value = "Connecting to ${_connectedName.value}..."
 
-        gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        mainHandler.post {
+            try {
+                gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+                if (gatt == null) {
+                    _connectionState.value = ConnectionState.DISCONNECTED
+                    _statusMessage.value = "Could not open GATT connection"
+                }
+            } catch (e: SecurityException) {
+                _connectionState.value = ConnectionState.DISCONNECTED
+                _statusMessage.value = "Bluetooth permission error"
+            }
+        }
     }
 
     fun disconnect() {
+        disconnectInternal(resetStatus = true)
+    }
+
+    private fun disconnectInternal(resetStatus: Boolean) {
         batteryPollJob?.cancel()
         batteryPollJob = null
         sendQueue.clear()
@@ -192,8 +292,10 @@ class RingBleManager(private val context: Context) {
         gatt = null
         writeChar = null
         notifyChar = null
-        _connectionState.value = ConnectionState.DISCONNECTED
-        _statusMessage.value = "Disconnected"
+        if (resetStatus) {
+            _connectionState.value = ConnectionState.DISCONNECTED
+            _statusMessage.value = "Disconnected"
+        }
     }
 
     fun syncAllData() {
@@ -231,13 +333,17 @@ class RingBleManager(private val context: Context) {
         val wc = writeChar ?: return
         isSending = true
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            g.writeCharacteristic(wc, next, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-        } else {
-            @Suppress("DEPRECATION")
-            wc.value = next
-            @Suppress("DEPRECATION")
-            g.writeCharacteristic(wc)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                g.writeCharacteristic(wc, next, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            } else {
+                @Suppress("DEPRECATION")
+                wc.value = next
+                @Suppress("DEPRECATION")
+                g.writeCharacteristic(wc)
+            }
+        } catch (_: SecurityException) {
+            isSending = false
         }
     }
 
@@ -259,14 +365,14 @@ class RingBleManager(private val context: Context) {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 _connectionState.value = ConnectionState.DISCOVERING_SERVICES
-                _statusMessage.value = "Discovering ring services..."
-                gatt.requestMtu(247)
-                gatt.discoverServices()
+                _statusMessage.value = "Connected, reading services..."
+                mainHandler.post { gatt.discoverServices() }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                batteryPollJob?.cancel()
                 sendQueue.clear()
                 isSending = false
                 _connectionState.value = ConnectionState.DISCONNECTED
-                _statusMessage.value = "Ring disconnected"
+                _statusMessage.value = if (status != 0) "Connection failed (status $status)" else "Ring disconnected"
                 try {
                     gatt.close()
                 } catch (_: Throwable) {
@@ -282,15 +388,17 @@ class RingBleManager(private val context: Context) {
             }
             val service = gatt.getService(YcProtocol.SERVICE_UUID)
             if (service == null) {
-                _statusMessage.value = "Not a SmartHealth/YC compatible ring"
-                disconnect()
+                val found = gatt.services.joinToString(", ") { it.uuid.toString().take(8) }
+                _statusMessage.value = "Incompatible ring (services: $found)"
+                disconnectInternal(resetStatus = false)
+                _connectionState.value = ConnectionState.DISCONNECTED
                 return
             }
             writeChar = service.getCharacteristic(YcProtocol.WRITE_CHAR_UUID)
             notifyChar = service.getCharacteristic(YcProtocol.NOTIFY_CHAR_UUID)
             val nc = notifyChar
             if (writeChar == null || nc == null) {
-                _statusMessage.value = "Missing ring GATT characteristics"
+                _statusMessage.value = "Missing ring characteristics"
                 disconnect()
                 return
             }
@@ -305,7 +413,6 @@ class RingBleManager(private val context: Context) {
             } else {
                 _connectionState.value = ConnectionState.READY
                 _statusMessage.value = "Connected • Syncing..."
-                // Sync time first, then pull device info & health history
                 enqueue(YcProtocol.buildPacket(YcProtocol.CMD_SET_TIME, YcProtocol.makeTimePayload()))
                 syncAllData()
                 startBatteryPolling()
@@ -355,9 +462,7 @@ class RingBleManager(private val context: Context) {
         val payload = packet.copyOfRange(4, len - 2)
 
         when (group) {
-            1 -> {
-                if (key == 0) _statusMessage.value = "Connected"
-            }
+            1 -> if (key == 0) _statusMessage.value = "Connected"
             2 -> handleGetPacket(key, payload)
             5 -> handleHealthPacket(key, payload)
             6 -> handleRealPacket(key, payload)
@@ -402,13 +507,9 @@ class RingBleManager(private val context: Context) {
             2, 4, 6, 8, 9 -> {
                 activeHistoryType = key
                 historyBuffer.reset()
-                if (payload.size <= 2) {
-                    _statusMessage.value = "Sync up to date"
-                }
+                if (payload.size <= 2) _statusMessage.value = "Synced"
             }
-            17, 19, 21, 23, 24 -> {
-                historyBuffer.write(payload)
-            }
+            17, 19, 21, 23, 24 -> historyBuffer.write(payload)
             128 -> {
                 if (payload.size < 6) return
                 val expectedCrc = (payload[4].toInt() and 0xFF) or ((payload[5].toInt() and 0xFF) shl 8)
@@ -416,25 +517,13 @@ class RingBleManager(private val context: Context) {
                 val actualCrc = YcProtocol.crc16(raw)
                 val crcOk = actualCrc == expectedCrc
                 enqueue(YcProtocol.makeHistoryBlockAckPacket(crcOk))
-                if (!crcOk) {
-                    Log.w(tag, "History CRC mismatch: expected=$expectedCrc actual=$actualCrc")
-                    return
-                }
+                if (!crcOk) return
                 when (activeHistoryType) {
-                    9 -> {
-                        val samples = YcProtocol.parseHistoryAll(raw)
-                        if (samples.isNotEmpty()) _historySamples.tryEmit(samples)
-                    }
-                    6 -> {
-                        val samples = YcProtocol.parseHistoryHeart(raw)
-                        if (samples.isNotEmpty()) _historySamples.tryEmit(samples)
-                    }
-                    4 -> {
-                        val sessions = YcProtocol.parseHistorySleep(raw)
-                        if (sessions.isNotEmpty()) _sleepSessions.tryEmit(sessions)
-                    }
+                    9 -> YcProtocol.parseHistoryAll(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
+                    6 -> YcProtocol.parseHistoryHeart(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
+                    4 -> YcProtocol.parseHistorySleep(raw).takeIf { it.isNotEmpty() }?.let { _sleepSessions.tryEmit(it) }
                 }
-                _statusMessage.value = "Synced successfully"
+                _statusMessage.value = "Synced"
             }
         }
     }

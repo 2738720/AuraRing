@@ -175,6 +175,8 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startScan() = ble.startScan()
     fun stopScan() = ble.stopScan()
+    fun hasScanPermission(): Boolean = ble.hasScanPermission()
+    fun hasConnectPermission(): Boolean = ble.hasConnectPermission()
 
     fun connect(ring: ScannedRing) {
         store.saveLastRing(ring.address, ring.name)

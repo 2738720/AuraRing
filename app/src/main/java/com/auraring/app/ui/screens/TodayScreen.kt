@@ -1,7 +1,6 @@
 package com.auraring.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,19 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bloodtype
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.MonitorHeart
-import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material.icons.rounded.Timeline
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,8 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.auraring.app.model.HealthSample
 import com.auraring.app.model.LiveActivity
@@ -89,41 +75,39 @@ fun TodayScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(AuraColors.Background),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            AuraCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("DAILY READINESS", style = MaterialTheme.typography.labelSmall, color = AuraColors.Teal)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = readiness.label,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = AuraColors.TextPrimary
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = if (readiness.restingHr > 0)
-                                "Resting HR ${readiness.restingHr} bpm • HRV ${readiness.avgHrv} ms"
-                            else "Pair your ring or try Demo Mode in Ring tab",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AuraColors.TextSecondary
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Tap any metric card for plain-English guide",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AuraColors.TextMuted
-                        )
-                    }
-                    ScoreRingGauge(score = readiness.score, label = "Readiness", size = 128.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "READINESS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AuraColors.TextMuted
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = readiness.label,
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = AuraColors.TextPrimary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (readiness.restingHr > 0)
+                            "Resting ${readiness.restingHr} bpm · HRV ${readiness.avgHrv} ms"
+                        else "Connect your ring in the Ring tab",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AuraColors.TextSecondary
+                    )
                 }
+                ScoreRingGauge(score = readiness.score, label = "Score", size = 116.dp)
             }
         }
 
@@ -132,17 +116,26 @@ fun TodayScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.AutoMirrored.Rounded.DirectionsWalk, null, tint = AuraColors.Emerald, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Daily Activity", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+                    Column {
+                        Text("ACTIVITY", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "${activity.steps}",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = AuraColors.TextPrimary
+                        )
+                    }
+                    val distText = if (settings.metricUnits) {
+                        String.format("%.2f km", activity.distanceMeters / 1000f)
+                    } else {
+                        String.format("%.2f mi", activity.distanceMeters / 1609.34f)
                     }
                     Text(
-                        "${activity.steps} / ${settings.stepGoal} steps",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AuraColors.Emerald
+                        text = "${activity.caloriesKcal} kcal · $distText",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AuraColors.TextSecondary
                     )
                 }
                 Spacer(Modifier.height(10.dp))
@@ -150,21 +143,17 @@ fun TodayScreen(
                     progress = { stepProgress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(9.dp)
-                        .clip(RoundedCornerShape(6.dp)),
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(4.dp)),
                     color = AuraColors.Emerald,
-                    trackColor = AuraColors.SurfaceBorder
+                    trackColor = AuraColors.SurfaceElevated
                 )
-                Spacer(Modifier.height(12.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    val distText = if (settings.metricUnits) {
-                        String.format("%.2f km", activity.distanceMeters / 1000f)
-                    } else {
-                        String.format("%.2f mi", activity.distanceMeters / 1609.34f)
-                    }
-                    MetricChip(Icons.Rounded.LocalFireDepartment, "${activity.caloriesKcal} kcal", "Burned", AuraColors.Amber)
-                    MetricChip(Icons.Rounded.Timeline, distText, "Distance", AuraColors.Cyan)
-                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "${(stepProgress * 100).toInt()}% of ${settings.stepGoal} step goal",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AuraColors.TextMuted
+                )
             }
         }
 
@@ -176,18 +165,14 @@ fun TodayScreen(
                         value = if (heartRate > 0) "$heartRate" else "--",
                         unit = "bpm",
                         guide = hrGuide,
-                        icon = Icons.Rounded.Favorite,
-                        accent = AuraColors.Coral,
                         onClick = { selectedGuide = hrGuide },
                         modifier = Modifier.weight(1f)
                     )
                     VitalTile(
                         title = "Blood Oxygen",
                         value = if (spo2 > 0) "$spo2" else "--",
-                        unit = "% SpO2",
+                        unit = "%",
                         guide = spo2Guide,
-                        icon = Icons.Rounded.Bloodtype,
-                        accent = AuraColors.Cyan,
                         onClick = { selectedGuide = spo2Guide },
                         modifier = Modifier.weight(1f)
                     )
@@ -198,8 +183,6 @@ fun TodayScreen(
                         value = if (readiness.avgHrv > 0) "${readiness.avgHrv}" else "--",
                         unit = "ms",
                         guide = hrvGuide,
-                        icon = Icons.Rounded.MonitorHeart,
-                        accent = AuraColors.Violet,
                         onClick = { selectedGuide = hrvGuide },
                         modifier = Modifier.weight(1f)
                     )
@@ -208,8 +191,6 @@ fun TodayScreen(
                         value = tempGuide.currentValueText,
                         unit = "",
                         guide = tempGuide,
-                        icon = Icons.Rounded.Thermostat,
-                        accent = AuraColors.Amber,
                         onClick = { selectedGuide = tempGuide },
                         modifier = Modifier.weight(1f)
                     )
@@ -220,18 +201,14 @@ fun TodayScreen(
                         value = if (bp.first > 0) "${bp.first}/${bp.second}" else "--/--",
                         unit = "mmHg",
                         guide = bpGuide,
-                        icon = Icons.Rounded.MonitorHeart,
-                        accent = AuraColors.Teal,
                         onClick = { selectedGuide = bpGuide },
                         modifier = Modifier.weight(1f)
                     )
                     VitalTile(
                         title = "Resp. Rate",
                         value = if ((latest?.respiratoryRate ?: 0) > 0) "${latest?.respiratoryRate}" else "--",
-                        unit = "br/min",
+                        unit = "br/m",
                         guide = respGuide,
-                        icon = Icons.Rounded.Air,
-                        accent = AuraColors.Emerald,
                         onClick = { selectedGuide = respGuide },
                         modifier = Modifier.weight(1f)
                     )
@@ -242,7 +219,7 @@ fun TodayScreen(
         if (readiness.vo2Max > 0f || readiness.mapMmHg > 0) {
             item {
                 AuraCard {
-                    Text("Advanced Biometrics", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+                    Text("PHYSIOLOGY", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
                     Spacer(Modifier.height(10.dp))
                     AdvancedMetricRow(
                         label = "VO2 Max (Est.)",
@@ -250,17 +227,17 @@ fun TodayScreen(
                         guide = vo2Guide,
                         onClick = { selectedGuide = vo2Guide }
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     AdvancedMetricRow(
                         label = "Autonomic Stress",
                         value = "${readiness.stressScore}/100",
                         guide = stressGuide,
                         onClick = { selectedGuide = stressGuide }
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     AdvancedMetricRow(
                         label = "MAP / Pulse Pressure",
-                        value = if (readiness.mapMmHg > 0) "${readiness.mapMmHg} / ${readiness.pulsePressure} mmHg" else "--",
+                        value = if (readiness.mapMmHg > 0) "${readiness.mapMmHg} / ${readiness.pulsePressure}" else "--",
                         guide = mapGuide,
                         onClick = { selectedGuide = mapGuide }
                     )
@@ -276,9 +253,9 @@ fun TodayScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("24h Heart Rate Trend", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+                        Text("24H HEART RATE", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
                         Text(
-                            "Min ${hrSeries.min()} • Max ${hrSeries.max()} bpm",
+                            "${hrSeries.min()}–${hrSeries.max()} bpm",
                             style = MaterialTheme.typography.labelSmall,
                             color = AuraColors.TextSecondary
                         )
@@ -289,18 +266,14 @@ fun TodayScreen(
             }
         }
 
-        if (readiness.insights.isNotEmpty()) {
+        if (readiness.insights.isNotEmpty() && readiness.restingHr > 0) {
             item {
                 AuraCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.AutoAwesome, null, tint = AuraColors.Teal, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Biometric Insights", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
-                    }
+                    Text("SUMMARY", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
                     Spacer(Modifier.height(8.dp))
                     readiness.insights.forEach { tip ->
                         Text(
-                            text = "• $tip",
+                            text = tip,
                             style = MaterialTheme.typography.bodyMedium,
                             color = AuraColors.TextSecondary,
                             modifier = Modifier.padding(vertical = 3.dp)
@@ -320,9 +293,8 @@ fun AuraCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(AuraColors.Surface)
-            .border(1.dp, AuraColors.SurfaceBorder, RoundedCornerShape(20.dp))
             .padding(16.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -337,8 +309,6 @@ private fun VitalTile(
     value: String,
     unit: String,
     guide: MetricGuide,
-    icon: ImageVector,
-    accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -348,14 +318,19 @@ private fun VitalTile(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = AuraColors.TextSecondary)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = accent, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(title, style = MaterialTheme.typography.labelMedium, color = AuraColors.TextSecondary)
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(guide.statusColor)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(guide.statusLabel, style = MaterialTheme.typography.labelSmall, color = guide.statusColor)
             }
-            Icon(Icons.Rounded.Info, null, tint = AuraColors.TextMuted, modifier = Modifier.size(14.dp))
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(value, style = MaterialTheme.typography.headlineMedium, color = AuraColors.TextPrimary)
             if (unit.isNotEmpty()) {
@@ -363,14 +338,8 @@ private fun VitalTile(
                 Text(unit, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted, modifier = Modifier.padding(bottom = 3.dp))
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         MetricRangeBar(guide = guide)
-        Spacer(Modifier.height(3.dp))
-        Text(
-            text = guide.statusLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = guide.statusColor
-        )
     }
 }
 
@@ -394,37 +363,17 @@ private fun AdvancedMetricRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
-                Spacer(Modifier.width(5.dp))
-                Icon(Icons.Rounded.Info, null, tint = AuraColors.TextMuted, modifier = Modifier.size(14.dp))
-            }
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(value, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
                 Text(
                     text = guide.statusLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = guide.statusColor,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(guide.statusColor.copy(alpha = 0.16f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                    color = guide.statusColor
                 )
             }
         }
         Spacer(Modifier.height(6.dp))
         MetricRangeBar(guide = guide)
-    }
-}
-
-@Composable
-private fun MetricChip(icon: ImageVector, value: String, label: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = color, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Column {
-            Text(value, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
-        }
     }
 }

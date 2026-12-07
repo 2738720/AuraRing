@@ -3,6 +3,7 @@ package com.auraring.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,23 +17,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.BluetoothConnected
-import androidx.compose.material.icons.rounded.BluetoothSearching
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -80,15 +69,15 @@ fun SettingsScreen(
     onRestoreJson: () -> Unit,
     onClearData: () -> Unit
 ) {
-    var showAllBle by remember { mutableStateOf(false) }
+    var onlySmartRings by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
-    val visibleRings = if (showAllBle) scannedRings else scannedRings.filter { it.isYcCompatible }
+    val visibleRings = if (onlySmartRings) scannedRings.filter { it.isYcCompatible } else scannedRings
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(AuraColors.Background),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -98,177 +87,159 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = when (connectionState) {
-                                ConnectionState.READY -> Icons.Rounded.BluetoothConnected
-                                ConnectionState.SCANNING -> Icons.Rounded.BluetoothSearching
-                                else -> Icons.Rounded.Bluetooth
-                            },
-                            contentDescription = null,
-                            tint = if (connectionState == ConnectionState.READY) AuraColors.Teal else AuraColors.Cyan,
-                            modifier = Modifier.size(22.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (connectionState == ConnectionState.READY) (connectedName ?: "Smart Ring") else "DEVICE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AuraColors.TextMuted
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = if (connectionState == ConnectionState.READY) (connectedName ?: "Smart Ring") else "Ring Connection",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = AuraColors.TextPrimary
-                            )
-                            Text(statusMessage, style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
-                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(statusMessage, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
                     }
                     if (connectionState == ConnectionState.READY) {
                         Text(
                             text = "${deviceInfo.batteryPercent}%",
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.headlineMedium,
                             color = AuraColors.Emerald
                         )
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
 
                 if (connectionState == ConnectionState.READY) {
                     Text(
-                        text = "Firmware v${deviceInfo.firmwareVersion} • Device ID ${deviceInfo.deviceId}",
+                        text = "Firmware ${deviceInfo.firmwareVersion} · ID ${deviceInfo.deviceId}",
                         style = MaterialTheme.typography.labelSmall,
                         color = AuraColors.TextMuted
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = onSyncNow,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = AuraColors.Teal, contentColor = AuraColors.Background)
-                        ) {
-                            Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Sync")
-                        }
+                            colors = ButtonDefaults.buttonColors(containerColor = AuraColors.TextPrimary, contentColor = AuraColors.Background)
+                        ) { Text("Sync") }
                         OutlinedButton(
                             onClick = onFindRing,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Rounded.Vibration, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Find Ring")
-                        }
+                        ) { Text("Find Ring", color = AuraColors.TextPrimary) }
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = onDisconnect,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Disconnect", color = AuraColors.Coral)
-                    }
+                    ) { Text("Disconnect", color = AuraColors.Coral) }
                 } else {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { if (connectionState == ConnectionState.SCANNING) onStopScan() else onStartScan() },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = AuraColors.Teal, contentColor = AuraColors.Background)
+                            colors = ButtonDefaults.buttonColors(containerColor = AuraColors.TextPrimary, contentColor = AuraColors.Background)
                         ) {
-                            Text(if (connectionState == ConnectionState.SCANNING) "Stop Scan" else "Scan for Ring")
+                            Text(if (connectionState == ConnectionState.SCANNING) "Stop Scan" else "Scan Devices")
                         }
                         if (lastRingName != null) {
                             OutlinedButton(
                                 onClick = onReconnectLast,
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Reconnect")
-                            }
+                            ) { Text("Reconnect", color = AuraColors.TextPrimary) }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Show all nearby BLE devices", style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
-                        Switch(
-                            checked = showAllBle,
-                            onCheckedChange = { showAllBle = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = AuraColors.Teal)
-                        )
-                    }
+                    SettingSwitchRow("Filter SmartHealth rings only", onlySmartRings) { onlySmartRings = it }
                 }
             }
         }
 
         if (visibleRings.isNotEmpty() && connectionState != ConnectionState.READY) {
+            item {
+                Text("NEARBY & PAIRED", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
+            }
             items(visibleRings, key = { it.address }) { ring ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(AuraColors.SurfaceElevated)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AuraColors.Surface)
                         .clickable { onConnect(ring) }
-                        .padding(14.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(ring.name, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
                         Text(
-                            "${ring.address} • ${ring.rssi} dBm" + if (ring.isYcCompatible) " • SmartHealth Ring" else "",
+                            "${ring.address} · ${ring.rssi} dBm" + if (ring.isYcCompatible) " · Compatible" else "",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (ring.isYcCompatible) AuraColors.Teal else AuraColors.TextMuted
+                            color = if (ring.isYcCompatible) AuraColors.Emerald else AuraColors.TextMuted
                         )
                     }
-                    Text("Connect", style = MaterialTheme.typography.labelMedium, color = AuraColors.Cyan)
+                    Button(
+                        onClick = { onConnect(ring) },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AuraColors.SurfaceElevated, contentColor = AuraColors.TextPrimary)
+                    ) {
+                        Text("Connect", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
 
         item {
             AuraCard {
-                Text("Ring Preferences", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+                Text("GOALS & SENSOR", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
                 Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Daily Step Goal", style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
-                    Text("${settings.stepGoal} steps", style = MaterialTheme.typography.labelMedium, color = AuraColors.Teal)
-                }
-                Slider(
-                    value = settings.stepGoal.toFloat(),
-                    onValueChange = { onUpdateSettings(settings.copy(stepGoal = (it.toInt() / 500) * 500)) },
-                    valueRange = 2000f..20000f,
-                    colors = SliderDefaults.colors(thumbColor = AuraColors.Teal, activeTrackColor = AuraColors.Teal)
+                StepperRow(
+                    label = "Daily Step Goal",
+                    valueText = "${settings.stepGoal}",
+                    onMinus = { onUpdateSettings(settings.copy(stepGoal = (settings.stepGoal - 500).coerceAtLeast(2000))) },
+                    onPlus = { onUpdateSettings(settings.copy(stepGoal = (settings.stepGoal + 500).coerceAtMost(25000))) }
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Sleep Goal", style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
-                    Text("${settings.sleepGoalHours} hours", style = MaterialTheme.typography.labelMedium, color = AuraColors.Violet)
-                }
-                Slider(
-                    value = settings.sleepGoalHours.toFloat(),
-                    onValueChange = { onUpdateSettings(settings.copy(sleepGoalHours = it.toInt())) },
-                    valueRange = 5f..10f,
-                    steps = 4,
-                    colors = SliderDefaults.colors(thumbColor = AuraColors.Violet, activeTrackColor = AuraColors.Violet)
+                SettingDivider()
+                StepperRow(
+                    label = "Sleep Target",
+                    valueText = "${settings.sleepGoalHours}h",
+                    onMinus = { onUpdateSettings(settings.copy(sleepGoalHours = (settings.sleepGoalHours - 1).coerceAtLeast(5))) },
+                    onPlus = { onUpdateSettings(settings.copy(sleepGoalHours = (settings.sleepGoalHours + 1).coerceAtMost(11))) }
                 )
-                Spacer(Modifier.height(6.dp))
-                Text("Auto-Monitor Interval", style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(10, 15, 30, 60).forEach { mins ->
-                        FilterChip(
-                            selected = settings.autoMonitorIntervalMin == mins,
-                            onClick = { onUpdateSettings(settings.copy(autoMonitorIntervalMin = mins)) },
-                            label = { Text("${mins}m") }
-                        )
+                SettingDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Monitor Interval", style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(10, 15, 30, 60).forEach { mins ->
+                            val selected = settings.autoMonitorIntervalMin == mins
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) AuraColors.TextPrimary else AuraColors.SurfaceElevated)
+                                    .clickable { onUpdateSettings(settings.copy(autoMonitorIntervalMin = mins)) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    "${mins}m",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) AuraColors.Background else AuraColors.TextSecondary
+                                )
+                            }
+                        }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                SettingSwitchRow("Left Hand Wear", settings.leftHand) { onUpdateSettings(settings.copy(leftHand = it)) }
-                SettingSwitchRow("Metric Units (km / kg)", settings.metricUnits) { onUpdateSettings(settings.copy(metricUnits = it)) }
+                SettingDivider()
+                SettingSwitchRow("Left Hand", settings.leftHand) { onUpdateSettings(settings.copy(leftHand = it)) }
+                SettingSwitchRow("Metric (km / kg)", settings.metricUnits) { onUpdateSettings(settings.copy(metricUnits = it)) }
                 SettingSwitchRow("Celsius (°C)", settings.celsiusTemp) { onUpdateSettings(settings.copy(celsiusTemp = it)) }
                 SettingSwitchRow("Do Not Disturb (${settings.dndStartHour}:00–0${settings.dndEndHour}:00)", settings.dndEnabled) {
                     onUpdateSettings(settings.copy(dndEnabled = it))
@@ -278,83 +249,60 @@ fun SettingsScreen(
 
         item {
             AuraCard {
-                Text("Body Profile (for VO2 Max & Calories)", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+                Text("BODY PROFILE", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
                 Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Age: ${settings.age} yrs", style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
-                    Text("Height: ${settings.heightCm} cm • Weight: ${settings.weightKg} kg", style = MaterialTheme.typography.labelSmall, color = AuraColors.Teal)
-                }
-                Slider(
-                    value = settings.age.toFloat(),
-                    onValueChange = { onUpdateSettings(settings.copy(age = it.toInt())) },
-                    valueRange = 16f..85f,
-                    colors = SliderDefaults.colors(thumbColor = AuraColors.Teal, activeTrackColor = AuraColors.Teal)
+                StepperRow(
+                    label = "Age",
+                    valueText = "${settings.age} yrs",
+                    onMinus = { onUpdateSettings(settings.copy(age = (settings.age - 1).coerceAtLeast(15))) },
+                    onPlus = { onUpdateSettings(settings.copy(age = (settings.age + 1).coerceAtMost(90))) }
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = settings.isMale,
-                        onClick = { onUpdateSettings(settings.copy(isMale = true)) },
-                        label = { Text("Male") }
-                    )
-                    FilterChip(
-                        selected = !settings.isMale,
-                        onClick = { onUpdateSettings(settings.copy(isMale = false)) },
-                        label = { Text("Female") }
-                    )
-                }
+                SettingDivider()
+                StepperRow(
+                    label = "Height",
+                    valueText = "${settings.heightCm} cm",
+                    onMinus = { onUpdateSettings(settings.copy(heightCm = (settings.heightCm - 1).coerceAtLeast(120))) },
+                    onPlus = { onUpdateSettings(settings.copy(heightCm = (settings.heightCm + 1).coerceAtMost(220))) }
+                )
+                SettingDivider()
+                StepperRow(
+                    label = "Weight",
+                    valueText = "${settings.weightKg} kg",
+                    onMinus = { onUpdateSettings(settings.copy(weightKg = (settings.weightKg - 1).coerceAtLeast(35))) },
+                    onPlus = { onUpdateSettings(settings.copy(weightKg = (settings.weightKg + 1).coerceAtMost(180))) }
+                )
             }
         }
 
         item {
             AuraCard {
-                Text("Backup, Export & Privacy", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
-                Spacer(Modifier.height(6.dp))
+                Text("NOTIFICATIONS & DATA", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
+                Spacer(Modifier.height(8.dp))
+                SettingSwitchRow("Morning Sleep Summary", morningNotifEnabled, onToggleMorningNotif)
+                SettingSwitchRow("Battery Alerts (Low & Full)", batteryNotifEnabled, onToggleBatteryNotif)
                 SettingSwitchRow("Preview Demo Mode", demoMode, onToggleDemo)
-                SettingSwitchRow("Morning Wake-Up Sleep Summary", morningNotifEnabled, onToggleMorningNotif)
-                SettingSwitchRow("Battery Alerts (Low ≤20% & Full)", batteryNotifEnabled, onToggleBatteryNotif)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onTestNotification,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Send Test Wake-Up Notification")
-                }
-                Spacer(Modifier.height(10.dp))
+                ) { Text("Test Wake-Up Notification", color = AuraColors.TextPrimary) }
+                Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onBackupJson,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AuraColors.Cyan, contentColor = AuraColors.Background)
-                    ) {
-                        Text("Backup JSON")
+                    OutlinedButton(onClick = onBackupJson, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                        Text("Backup JSON", color = AuraColors.TextPrimary)
                     }
-                    OutlinedButton(
-                        onClick = onRestoreJson,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Restore JSON")
+                    OutlinedButton(onClick = onRestoreJson, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                        Text("Restore", color = AuraColors.TextPrimary)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onExportCsv,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Rounded.FileDownload, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Export Health Data (CSV)")
+                OutlinedButton(onClick = onExportCsv, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                    Text("Export CSV", color = AuraColors.TextPrimary)
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { showClearConfirm = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(if (showClearConfirm) "Tap again? Wait — use confirm below" else "Clear Local Database", color = AuraColors.Coral)
+                OutlinedButton(onClick = { showClearConfirm = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                    Text("Clear Local Data", color = AuraColors.Coral)
                 }
                 if (showClearConfirm) {
                     Spacer(Modifier.height(6.dp))
@@ -366,26 +314,58 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = AuraColors.Coral, contentColor = AuraColors.Background)
-                        ) { Text("Confirm Delete") }
-                        OutlinedButton(
-                            onClick = { showClearConfirm = false },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Cancel") }
+                        ) { Text("Confirm") }
+                        OutlinedButton(onClick = { showClearConfirm = false }, modifier = Modifier.weight(1f)) {
+                            Text("Cancel", color = AuraColors.TextPrimary)
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Shield, null, tint = AuraColors.Emerald, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "100% offline • No internet permission • Zero trackers, ads, or analytics.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AuraColors.TextSecondary
-                    )
-                }
+                Text(
+                    "Offline only · No internet permission · Zero trackers or analytics.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AuraColors.TextMuted
+                )
             }
         }
     }
+}
+
+@Composable
+private fun StepperRow(label: String, valueText: String, onMinus: () -> Unit, onPlus: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StepperButton("−", onMinus)
+            Text(valueText, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+            StepperButton("+", onPlus)
+        }
+    }
+}
+
+@Composable
+private fun StepperButton(symbol: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(AuraColors.SurfaceElevated)
+            .clickable(onClick = onClick)
+    ) {
+        Text(symbol, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+    }
+}
+
+@Composable
+private fun SettingDivider() {
+    HorizontalDivider(thickness = 0.5.dp, color = AuraColors.SurfaceBorder)
 }
 
 @Composable
@@ -393,7 +373,7 @@ private fun SettingSwitchRow(label: String, checked: Boolean, onChanged: (Boolea
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -401,7 +381,12 @@ private fun SettingSwitchRow(label: String, checked: Boolean, onChanged: (Boolea
         Switch(
             checked = checked,
             onCheckedChange = onChanged,
-            colors = SwitchDefaults.colors(checkedThumbColor = AuraColors.Teal)
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AuraColors.Background,
+                checkedTrackColor = AuraColors.Teal,
+                uncheckedThumbColor = AuraColors.TextMuted,
+                uncheckedTrackColor = AuraColors.SurfaceElevated
+            )
         )
     }
 }

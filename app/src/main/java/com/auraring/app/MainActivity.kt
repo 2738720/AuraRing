@@ -59,9 +59,14 @@ class MainActivity : ComponentActivity() {
 
     private val vm: RingViewModel by viewModels()
 
+    private var pendingBleAction: (() -> Unit)? = null
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ -> }
+    ) { _ ->
+        pendingBleAction?.invoke()
+        pendingBleAction = null
+    }
 
     private val restoreLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -84,7 +89,10 @@ class MainActivity : ComponentActivity() {
             AuraRingTheme {
                 AuraRingApp(
                     vm = vm,
-                    onRequestPermissions = { requestBlePermissions() },
+                    onRequestPermissions = { action ->
+                        pendingBleAction = action
+                        requestBlePermissions()
+                    },
                     onShareCsv = {
                         val intent = vm.buildShareCsvIntent()
                         startActivity(Intent.createChooser(intent, "Export Health Data"))
@@ -129,7 +137,7 @@ private data class NavTab(val label: String, val icon: ImageVector)
 @Composable
 fun AuraRingApp(
     vm: RingViewModel,
-    onRequestPermissions: () -> Unit,
+    onRequestPermissions: ((() -> Unit)?) -> Unit,
     onShareCsv: () -> Unit,
     onBackupJson: () -> Unit,
     onRestoreJson: () -> Unit,
@@ -278,14 +286,26 @@ fun AuraRingApp(
                     batteryNotifEnabled = batteryNotifEnabled,
                     lastRingName = vm.getLastRingName(),
                     onStartScan = {
-                        onRequestPermissions()
-                        vm.startScan()
+                        if (vm.hasScanPermission() && vm.hasConnectPermission()) {
+                            vm.startScan()
+                        } else {
+                            onRequestPermissions { vm.startScan() }
+                        }
                     },
                     onStopScan = { vm.stopScan() },
-                    onConnect = { vm.connect(it) },
+                    onConnect = { ring ->
+                        if (vm.hasConnectPermission()) {
+                            vm.connect(ring)
+                        } else {
+                            onRequestPermissions { vm.connect(ring) }
+                        }
+                    },
                     onReconnectLast = {
-                        onRequestPermissions()
-                        vm.reconnectLast()
+                        if (vm.hasConnectPermission()) {
+                            vm.reconnectLast()
+                        } else {
+                            onRequestPermissions { vm.reconnectLast() }
+                        }
                     },
                     onDisconnect = { vm.disconnect() },
                     onSyncNow = { vm.syncNow() },
@@ -293,15 +313,15 @@ fun AuraRingApp(
                     onUpdateSettings = { vm.updateSettings(it) },
                     onToggleDemo = { vm.setDemoMode(it) },
                     onToggleMorningNotif = {
-                        onRequestPermissions()
+                        onRequestPermissions(null)
                         vm.setMorningNotifEnabled(it)
                     },
                     onToggleBatteryNotif = {
-                        onRequestPermissions()
+                        onRequestPermissions(null)
                         vm.setBatteryNotifEnabled(it)
                     },
                     onTestNotification = {
-                        onRequestPermissions()
+                        onRequestPermissions(null)
                         vm.sendTestSleepNotification()
                     },
                     onExportCsv = onShareCsv,
