@@ -175,6 +175,7 @@ fun AuraRingApp(
     val morningNotifEnabled by vm.morningNotifEnabled.collectAsState()
     val batteryNotifEnabled by vm.batteryNotifEnabled.collectAsState()
     val isMeasuring by vm.isMeasuring.collectAsState()
+    val measureAllSecondsLeft by vm.measureAllSecondsLeft.collectAsState()
     val isWorkoutActive by vm.isWorkoutActive.collectAsState()
     val workoutSeconds by vm.workoutSeconds.collectAsState()
     val selectedSport by vm.selectedSport.collectAsState()
@@ -273,11 +274,12 @@ fun AuraRingApp(
                     bp = bp,
                     samples = samples,
                     settings = settings,
+                    measureAllSecondsLeft = measureAllSecondsLeft,
                     onPrevDay = { vm.prevDay() },
                     onNextDay = { vm.nextDay() },
                     onJumpToday = { vm.jumpToToday() },
                     onSyncNow = { vm.syncNow() },
-                    onGoToLive = { selectedTab = 2 },
+                    onMeasureAllNow = { vm.toggleMeasureAllNow() },
                     onGoToRing = { selectedTab = 3 }
                 )
                 1 -> SleepScreen(

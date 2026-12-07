@@ -119,6 +119,11 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     private val _isMeasuring = MutableStateFlow(false)
     val isMeasuring: StateFlow<Boolean> = _isMeasuring.asStateFlow()
 
+    private val _measureAllSecondsLeft = MutableStateFlow(0)
+    val measureAllSecondsLeft: StateFlow<Int> = _measureAllSecondsLeft.asStateFlow()
+
+    private var measureAllJob: Job? = null
+
     private val _isWorkoutActive = MutableStateFlow(false)
     val isWorkoutActive: StateFlow<Boolean> = _isWorkoutActive.asStateFlow()
 
@@ -281,6 +286,28 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
         val next = !_isMeasuring.value
         _isMeasuring.value = next
         ble.toggleRealTimeHeart(next)
+    }
+
+    fun toggleMeasureAllNow() {
+        if (_measureAllSecondsLeft.value > 0) {
+            measureAllJob?.cancel()
+            _measureAllSecondsLeft.value = 0
+            _isMeasuring.value = false
+            ble.stopMeasureAll()
+            return
+        }
+        _isMeasuring.value = true
+        ble.startMeasureAll()
+        measureAllJob?.cancel()
+        measureAllJob = viewModelScope.launch {
+            for (sec in 20 downTo 1) {
+                _measureAllSecondsLeft.value = sec
+                delay(1000L)
+            }
+            _measureAllSecondsLeft.value = 0
+            _isMeasuring.value = false
+            ble.stopMeasureAll()
+        }
     }
 
     fun selectSport(name: String) {

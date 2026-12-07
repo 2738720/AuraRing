@@ -334,6 +334,24 @@ class RingBleManager(private val context: Context) {
         }
     }
 
+    fun startMeasureAll() {
+        if (_connectionState.value != ConnectionState.READY) return
+        _statusMessage.value = "Measuring vitals..."
+        enqueue(YcProtocol.makeDeviceInfoPacket())
+        enqueue(YcProtocol.makeNowStepPacket())
+        enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_HEART_SWITCH, byteArrayOf(1)))
+        enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_BLOOD_SWITCH, byteArrayOf(1)))
+        enqueue(YcProtocol.makeRealTimeMeasurePacket(true, 1))
+    }
+
+    fun stopMeasureAll() {
+        if (_connectionState.value != ConnectionState.READY) return
+        enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_HEART_SWITCH, byteArrayOf(0)))
+        enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_BLOOD_SWITCH, byteArrayOf(0)))
+        enqueue(YcProtocol.makeRealTimeMeasurePacket(false, 1))
+        syncAllData()
+    }
+
     fun toggleSportMode(start: Boolean, sportType: Int = 1) {
         enqueue(YcProtocol.makeSportModePacket(start, sportType))
         if (start) {

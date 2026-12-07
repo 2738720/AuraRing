@@ -65,11 +65,12 @@ fun TodayScreen(
     bp: Pair<Int, Int>,
     samples: List<HealthSample>,
     settings: RingSettings,
+    measureAllSecondsLeft: Int,
     onPrevDay: () -> Unit,
     onNextDay: () -> Unit,
     onJumpToday: () -> Unit,
     onSyncNow: () -> Unit,
-    onGoToLive: () -> Unit,
+    onMeasureAllNow: () -> Unit,
     onGoToRing: () -> Unit
 ) {
     val latest = samples.lastOrNull()
@@ -158,13 +159,13 @@ fun TodayScreen(
                             Text("Sync Ring")
                         }
                         FilledTonalButton(
-                            onClick = onGoToLive,
+                            onClick = onMeasureAllNow,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Rounded.Favorite, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Measure HR")
+                            Text(if (measureAllSecondsLeft > 0) "Measuring (${measureAllSecondsLeft}s)" else "Measure All")
                         }
                     } else {
                         FilledTonalButton(
