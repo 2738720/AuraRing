@@ -112,8 +112,23 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
         if (demo) generateDemoSleep() else real
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val readiness: StateFlow<ReadinessSummary> = combine(displaySamples, displaySleepSessions, _settings) { samples, sleeps, cfg ->
-        computeReadiness(samples, sleeps, cfg)
+    private val liveSensorsFlow = combine(
+        ble.liveTemp,
+        ble.liveHrv,
+        ble.liveRespRate,
+        isTodaySelected,
+        _demoMode
+    ) { temp, hrv, resp, isToday, demo ->
+        if (isToday && !demo) Triple(temp, hrv, resp) else Triple(0f, 0, 0)
+    }
+
+    val readiness: StateFlow<ReadinessSummary> = combine(
+        displaySamples,
+        displaySleepSessions,
+        _settings,
+        liveSensorsFlow
+    ) { samples, sleeps, cfg, liveExtras ->
+        computeReadiness(samples, sleeps, cfg, liveExtras.first, liveExtras.second, liveExtras.third)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ReadinessSummary(0, "Sync ring", 0, 0, 0, 0f, insights = emptyList()))
 
     // Live measurement & workout state
@@ -231,7 +246,7 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
 
     fun autoSyncOrReconnect() {
         if (connectionState.value == ConnectionState.READY) {
-            ble.syncAllData()
+            ble.syncAllData(force = false)
         } else if (connectionState.value == ConnectionState.DISCONNECTED && hasConnectPermission()) {
             reconnectLast()
         }
@@ -262,7 +277,7 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     fun getLastRingName(): String? = store.getLastRing()?.second
 
     fun disconnect() = ble.disconnect()
-    fun syncNow() = ble.syncAllData()
+    fun syncNow() = ble.syncAllData(force = true)
     fun findRing() = ble.findRing()
 
     fun setDemoMode(enabled: Boolean) {
@@ -320,42 +335,42 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
         measureAllJob?.cancel()
         measureAllJob = viewModelScope.launch {
             try {
-                // Phase 1 (up to 18s): Green optical LED -> Blood Pressure, Heart Rate & HRV
-                var totalRemaining = 40
+                // Phase 1 (up to 16s): Green optical LED -> Blood Pressure, Heart Rate & HRV
+                var totalRemaining = 36
                 activePhaseType = YcProtocol.MEASURE_TYPE_BP
                 activePhaseDone = false
                 ble.startMeasurement(YcProtocol.MEASURE_TYPE_BP)
-                for (i in 0 until 18) {
+                for (i in 0 until 16) {
                     if (activePhaseDone) break
                     _measureAllSecondsLeft.value = totalRemaining--
                     delay(1000L)
                 }
                 if (!activePhaseDone) ble.stopMeasurement(YcProtocol.MEASURE_TYPE_BP)
-                delay(300L)
+                delay(500L)
 
-                // Phase 2 (up to 16s): Red/IR optical LED -> Blood Oxygen (SpO2)
+                // Phase 2 (up to 15s): Red/IR optical LED -> Blood Oxygen (SpO2)
                 activePhaseType = YcProtocol.MEASURE_TYPE_SPO2
                 activePhaseDone = false
                 ble.startMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
-                for (i in 0 until 16) {
+                for (i in 0 until 15) {
                     if (activePhaseDone) break
                     _measureAllSecondsLeft.value = totalRemaining.coerceAtLeast(1)
                     totalRemaining--
                     delay(1000L)
                 }
                 if (!activePhaseDone) ble.stopMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
-                delay(300L)
+                delay(400L)
 
-                // Phase 3 (6s): Skin Temperature + All Real Data Poll
+                // Phase 3 (5s): Skin Temperature + All Real Data Poll
                 activePhaseType = -1
                 ble.startTempMeasurement()
-                for (sec in 6 downTo 1) {
+                for (sec in 5 downTo 1) {
                     _measureAllSecondsLeft.value = sec
                     if (sec == 4 || sec == 2) ble.pollLiveVitals()
                     delay(1000L)
                 }
                 ble.stopTempMeasurement()
-                ble.syncAllData()
+                ble.syncAllData(force = true)
             } finally {
                 activePhaseType = -1
                 _measureAllSecondsLeft.value = 0
@@ -463,9 +478,12 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     private fun computeReadiness(
         samples: List<HealthSample>,
         sleeps: List<SleepSession>,
-        cfg: RingSettings
+        cfg: RingSettings,
+        liveTempC: Float = 0f,
+        liveHrvVal: Int = 0,
+        liveRespVal: Int = 0
     ): ReadinessSummary {
-        if (samples.isEmpty() && sleeps.isEmpty()) {
+        if (samples.isEmpty() && sleeps.isEmpty() && liveTempC <= 0f && liveHrvVal <= 0 && liveRespVal <= 0) {
             return ReadinessSummary(
                 score = 0,
                 label = "No Data",
@@ -483,12 +501,15 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
             sortedHrs.take((sortedHrs.size / 5).coerceAtLeast(1)).average().roundToInt()
         } else 0
 
-        val avgHrv = samples.map { it.hrv }.filter { it > 0 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 0
+        val histHrv = samples.map { it.hrv }.filter { it > 0 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 0
+        val avgHrv = if (liveHrvVal > 0 && histHrv == 0) liveHrvVal else histHrv
         val avgSpo2 = samples.map { it.spo2 }.filter { it in 80..100 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 0
         val temps = samples.map { it.temperatureC }.filter { it in 30f..42f }
-        val avgTemp = temps.average().takeIf { !it.isNaN() }?.toFloat() ?: 0f
-        val latestTemp = temps.lastOrNull() ?: 0f
+        val histTemp = temps.average().takeIf { !it.isNaN() }?.toFloat() ?: 0f
+        val avgTemp = if (liveTempC in 30f..42f && histTemp <= 0f) liveTempC else histTemp
+        val latestTemp = temps.lastOrNull() ?: if (liveTempC in 30f..42f) liveTempC else 0f
         val tempDelta = if (avgTemp > 0f && latestTemp > 0f) latestTemp - avgTemp else 0f
+        val respRate = samples.lastOrNull { it.respiratoryRate in 5..60 }?.respiratoryRate ?: liveRespVal
 
         // Uth-Sorensen-Overgaard-Pedersen VO2 Max estimate only when real resting HR exists
         val hrMax = 208f - (0.7f * cfg.age.coerceIn(15, 90))
@@ -582,6 +603,7 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
             stressLabel = stressLabel,
             sleepDebtMinutes = sleepDebtMin,
             tempDeltaC = tempDelta,
+            respRate = respRate,
             insights = insights
         )
     }

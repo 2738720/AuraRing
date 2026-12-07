@@ -108,5 +108,6 @@ data class ReadinessSummary(
     val stressLabel: String = "--",
     val sleepDebtMinutes: Int = 0,
     val tempDeltaC: Float = 0f,
+    val respRate: Int = 0,
     val insights: List<String>
 )

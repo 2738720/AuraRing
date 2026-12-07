@@ -73,7 +73,7 @@ fun TodayScreen(
     onMeasureAllNow: () -> Unit,
     onGoToRing: () -> Unit
 ) {
-    val latestResp = samples.lastOrNull { it.respiratoryRate in 5..60 }?.respiratoryRate ?: 0
+    val latestResp = readiness.respRate
     val hrSeries = samples.map { it.heartRate }.filter { it > 0 }
     val stepProgress = (activity.steps.toFloat() / settings.stepGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
 

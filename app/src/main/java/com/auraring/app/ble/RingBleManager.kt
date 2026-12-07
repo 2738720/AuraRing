@@ -39,7 +39,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.ConcurrentLinkedQueue
 
 @SuppressLint("MissingPermission")
 class RingBleManager(private val context: Context) {
@@ -58,9 +57,13 @@ class RingBleManager(private val context: Context) {
     private var mtuRequested = false
     @Volatile private var initialSyncStarted = false
 
-    private val sendQueue = ConcurrentLinkedQueue<ByteArray>()
+    private val sendQueue = ArrayDeque<ByteArray>()
+    private val ackQueue = ArrayDeque<ByteArray>()
     @Volatile private var awaitingResponse = false
+    @Volatile private var activeCommandGroup = 0
     @Volatile private var isWriteBusy = false
+    @Volatile private var isLiveMeasurementActive = false
+    private var lastSyncAtMs = 0L
     private var responseTimeoutJob: Job? = null
     private var scanJob: Job? = null
     private var autoSyncJob: Job? = null
@@ -107,6 +110,15 @@ class RingBleManager(private val context: Context) {
 
     private val _liveBp = MutableStateFlow(0 to 0)
     val liveBp: StateFlow<Pair<Int, Int>> = _liveBp.asStateFlow()
+
+    private val _liveTemp = MutableStateFlow(0f)
+    val liveTemp: StateFlow<Float> = _liveTemp.asStateFlow()
+
+    private val _liveHrv = MutableStateFlow(0)
+    val liveHrv: StateFlow<Int> = _liveHrv.asStateFlow()
+
+    private val _liveRespRate = MutableStateFlow(0)
+    val liveRespRate: StateFlow<Int> = _liveRespRate.asStateFlow()
 
     private val _historySamples = MutableSharedFlow<List<HealthSample>>(extraBufferCapacity = 16)
     val historySamples: SharedFlow<List<HealthSample>> = _historySamples.asSharedFlow()
@@ -308,9 +320,14 @@ class RingBleManager(private val context: Context) {
         autoSyncJob = null
         responseTimeoutJob?.cancel()
         responseTimeoutJob = null
-        sendQueue.clear()
+        synchronized(sendQueue) {
+            sendQueue.clear()
+            ackQueue.clear()
+        }
         awaitingResponse = false
+        activeCommandGroup = 0
         isWriteBusy = false
+        isLiveMeasurementActive = false
         initialSyncStarted = false
         rxBuffer.reset()
         historyBuffer.reset()
@@ -328,8 +345,11 @@ class RingBleManager(private val context: Context) {
         }
     }
 
-    fun syncAllData() {
+    fun syncAllData(force: Boolean = true) {
         if (_connectionState.value != ConnectionState.READY) return
+        val now = System.currentTimeMillis()
+        if (!force && (isLiveMeasurementActive || now - lastSyncAtMs < 15_000L)) return
+        lastSyncAtMs = now
         _statusMessage.value = "Syncing ring data..."
         enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_CONTROL_REAL, byteArrayOf(0, 0, 2)))
         enqueue(YcProtocol.makeDeviceInfoPacket())
@@ -339,61 +359,66 @@ class RingBleManager(private val context: Context) {
         enqueue(YcProtocol.makeHistorySleepPacket())
         enqueue(YcProtocol.makeHistoryHeartPacket())
         enqueue(YcProtocol.makeHistoryBloodPacket())
-        enqueue(YcProtocol.makeHistorySpo2Packet())
-        enqueue(YcProtocol.makeHistoryTempPacket())
-        enqueue(YcProtocol.makeHistoryMonitoringPacket())
         enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_CONTROL_REAL, byteArrayOf(1, 0, 2)))
     }
 
     fun findRing() {
-        enqueue(YcProtocol.makeFindDevicePacket(true))
+        enqueueUrgent(YcProtocol.makeFindDevicePacket(true), clearBackgroundSync = false)
     }
 
     fun startMeasurement(type: Int) {
         if (_connectionState.value != ConnectionState.READY) return
-        enqueue(YcProtocol.makeStartMeasurementPacket(true, type))
+        isLiveMeasurementActive = true
+        enqueueUrgent(YcProtocol.makeStartMeasurementPacket(true, type), clearBackgroundSync = true)
     }
 
     fun stopMeasurement(type: Int) {
         if (_connectionState.value != ConnectionState.READY) return
-        enqueue(YcProtocol.makeStartMeasurementPacket(false, type))
+        isLiveMeasurementActive = false
+        enqueueUrgent(YcProtocol.makeStartMeasurementPacket(false, type), clearBackgroundSync = false)
     }
 
     fun toggleRealTimeHeart(start: Boolean) {
-        enqueue(YcProtocol.makeStartMeasurementPacket(start, YcProtocol.MEASURE_TYPE_HR))
+        isLiveMeasurementActive = start
+        enqueueUrgent(
+            YcProtocol.makeStartMeasurementPacket(start, YcProtocol.MEASURE_TYPE_HR),
+            clearBackgroundSync = start
+        )
     }
 
     fun startTempMeasurement() {
         if (_connectionState.value != ConnectionState.READY) return
-        enqueue(YcProtocol.makeStartTempPacket())
+        isLiveMeasurementActive = true
+        enqueueUrgent(YcProtocol.makeStartTempPacket(), clearBackgroundSync = true)
     }
 
     fun stopTempMeasurement() {
         if (_connectionState.value != ConnectionState.READY) return
-        enqueue(YcProtocol.makeStopTempPacket())
+        isLiveMeasurementActive = false
+        enqueueUrgent(YcProtocol.makeStopTempPacket(), clearBackgroundSync = false)
     }
 
     fun startMeasureAll() {
         if (_connectionState.value != ConnectionState.READY) return
+        isLiveMeasurementActive = true
         _statusMessage.value = "Measuring vitals..."
-        enqueue(YcProtocol.makeDeviceInfoPacket())
-        enqueue(YcProtocol.makeNowStepPacket())
         startMeasurement(YcProtocol.MEASURE_TYPE_BP)
     }
 
     fun pollLiveVitals() {
         if (_connectionState.value != ConnectionState.READY) return
-        enqueue(YcProtocol.makeAllRealDataPacket())
-        enqueue(YcProtocol.makeCurrentTempPacket())
+        enqueueUrgent(YcProtocol.makeCurrentTempPacket(), clearBackgroundSync = false)
+        enqueueUrgent(YcProtocol.makeAllRealDataPacket(), clearBackgroundSync = false)
     }
 
     fun stopMeasureAll() {
         if (_connectionState.value != ConnectionState.READY) return
+        isLiveMeasurementActive = false
         stopMeasurement(YcProtocol.MEASURE_TYPE_HR)
         stopMeasurement(YcProtocol.MEASURE_TYPE_BP)
         stopMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
         stopTempMeasurement()
-        syncAllData()
+        syncAllData(force = true)
     }
 
     fun toggleSportMode(start: Boolean, sportType: Int = 1) {
@@ -407,43 +432,83 @@ class RingBleManager(private val context: Context) {
 
     fun enqueue(packet: ByteArray) {
         if (gatt == null || writeChar == null) return
-        sendQueue.add(packet)
+        synchronized(sendQueue) {
+            sendQueue.addLast(packet)
+        }
+        drainQueue()
+    }
+
+    private fun enqueueUrgent(packet: ByteArray, clearBackgroundSync: Boolean) {
+        if (gatt == null || writeChar == null) return
+        synchronized(sendQueue) {
+            if (clearBackgroundSync) {
+                sendQueue.removeAll { pkt ->
+                    val g = pkt[0].toInt() and 0xFF
+                    g == 5 || g == 2 || (g == 3 && (pkt[1].toInt() and 0xFF) == 9)
+                }
+                if (awaitingResponse && (activeCommandGroup == 5 || activeCommandGroup == 2)) {
+                    responseTimeoutJob?.cancel()
+                    awaitingResponse = false
+                    activeCommandGroup = 0
+                }
+            }
+            sendQueue.addFirst(packet)
+        }
         drainQueue()
     }
 
     @Synchronized
     private fun drainQueue() {
-        if (awaitingResponse || isWriteBusy) return
-        val next = sendQueue.poll() ?: return
+        if (isWriteBusy) return
         val g = gatt ?: return
         val wc = writeChar ?: return
+
+        val ack = synchronized(sendQueue) { ackQueue.removeFirstOrNull() }
+        if (ack != null) {
+            isWriteBusy = true
+            writePacket(g, wc, ack)
+            return
+        }
+
+        if (awaitingResponse) return
+        val next = synchronized(sendQueue) { sendQueue.removeFirstOrNull() } ?: return
+        val group = next[0].toInt() and 0xFF
         awaitingResponse = true
+        activeCommandGroup = group
         isWriteBusy = true
 
-        val group = next[0].toInt() and 0xFF
-        val timeoutMs = if (group == 5) 6000L else 2500L
+        scheduleResponseTimeout(group)
+        writePacket(g, wc, next)
+    }
+
+    private fun scheduleResponseTimeout(group: Int) {
+        val timeoutMs = if (group == 5) 2500L else 900L
         responseTimeoutJob?.cancel()
         responseTimeoutJob = scope.launch {
             delay(timeoutMs)
             if (awaitingResponse) {
                 awaitingResponse = false
+                activeCommandGroup = 0
                 isWriteBusy = false
                 drainQueue()
             }
         }
+    }
 
+    private fun writePacket(g: BluetoothGatt, wc: BluetoothGattCharacteristic, packet: ByteArray) {
         try {
-            logBle("TX", next)
+            logBle("TX", packet)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(wc, next, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                g.writeCharacteristic(wc, packet, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
             } else {
                 @Suppress("DEPRECATION")
-                wc.value = next
+                wc.value = packet
                 @Suppress("DEPRECATION")
                 g.writeCharacteristic(wc)
             }
         } catch (_: SecurityException) {
             awaitingResponse = false
+            activeCommandGroup = 0
             isWriteBusy = false
         }
     }
@@ -451,6 +516,7 @@ class RingBleManager(private val context: Context) {
     private fun completeCurrentCommand() {
         responseTimeoutJob?.cancel()
         awaitingResponse = false
+        activeCommandGroup = 0
         drainQueue()
     }
 
@@ -478,9 +544,14 @@ class RingBleManager(private val context: Context) {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 autoSyncJob?.cancel()
                 responseTimeoutJob?.cancel()
-                sendQueue.clear()
+                synchronized(sendQueue) {
+                    sendQueue.clear()
+                    ackQueue.clear()
+                }
                 awaitingResponse = false
+                activeCommandGroup = 0
                 isWriteBusy = false
+                isLiveMeasurementActive = false
                 initialSyncStarted = false
                 _connectionState.value = ConnectionState.DISCONNECTED
                 _statusMessage.value = if (status != 0) "Connection failed (status $status)" else "Ring disconnected"
@@ -527,10 +598,10 @@ class RingBleManager(private val context: Context) {
                 if (!mtuRequested) {
                     mtuRequested = true
                     mainHandler.post { gatt.requestMtu(247) }
-                    // Fallback if onMtuChanged doesn't fire within 1.5s
+                    // Fallback if onMtuChanged doesn't fire within 500ms
                     scope.launch {
-                        delay(1500L)
-                        if (sendQueue.isEmpty() && !awaitingResponse && _connectionState.value == ConnectionState.READY) {
+                        delay(500L)
+                        if (synchronized(sendQueue) { sendQueue.isEmpty() } && !awaitingResponse && _connectionState.value == ConnectionState.READY) {
                             beginInitialSync()
                         }
                     }
@@ -549,16 +620,14 @@ class RingBleManager(private val context: Context) {
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
             isWriteBusy = false
-            if (!awaitingResponse) {
-                drainQueue()
-            }
+            drainQueue()
         }
 
         private fun beginInitialSync() {
             if (initialSyncStarted) return
             initialSyncStarted = true
             enqueue(YcProtocol.buildPacket(YcProtocol.CMD_SET_TIME, YcProtocol.makeTimePayload()))
-            syncAllData()
+            syncAllData(force = true)
             startAutoSyncLoop()
         }
 
@@ -568,7 +637,7 @@ class RingBleManager(private val context: Context) {
                 while (_connectionState.value == ConnectionState.READY) {
                     delay(180_000L) // Auto-resync every 3 minutes
                     if (_connectionState.value == ConnectionState.READY) {
-                        syncAllData()
+                        syncAllData(force = false)
                     }
                 }
             }
@@ -680,12 +749,14 @@ class RingBleManager(private val context: Context) {
                     3 -> {
                         val resp = payload[2].toInt() and 0xFF
                         if (resp in 5..60) {
+                            _liveRespRate.value = resp
                             _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, respiratoryRate = resp)))
                         }
                     }
                     4 -> {
                         val temp = YcProtocol.parseTempPair(payload[2].toInt() and 0xFF, payload[3].toInt() and 0xFF)
                         if (temp > 0f) {
+                            _liveTemp.value = temp
                             _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, temperatureC = temp)))
                         }
                     }
@@ -720,6 +791,7 @@ class RingBleManager(private val context: Context) {
             14 -> if (payload.size >= 2) {
                 val temp = YcProtocol.parseTempPair(payload[0].toInt() and 0xFF, payload[1].toInt() and 0xFF)
                 if (temp > 0f) {
+                    _liveTemp.value = temp
                     _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, temperatureC = temp)))
                 }
             }
@@ -732,8 +804,10 @@ class RingBleManager(private val context: Context) {
             }
             32 -> if (payload.size >= 14) {
                 val hr = payload[0].toInt() and 0xFF
-                val sbp = payload[1].toInt() and 0xFF
-                val dbp = payload[2].toInt() and 0xFF
+                val bpA = payload[1].toInt() and 0xFF
+                val bpB = payload[2].toInt() and 0xFF
+                val sbp = maxOf(bpA, bpB)
+                val dbp = minOf(bpA, bpB)
                 val spo2 = payload[3].toInt() and 0xFF
                 val resp = payload[4].toInt() and 0xFF
                 val temp = YcProtocol.parseTempPair(payload[5].toInt() and 0xFF, payload[6].toInt() and 0xFF)
@@ -748,7 +822,9 @@ class RingBleManager(private val context: Context) {
                 if (hr in 30..220) _liveHeartRate.value = hr
                 if (spo2 in 70..100) _liveSpo2.value = spo2
                 if (sbp in 60..240 && dbp in 30..150 && sbp > dbp) _liveBp.value = sbp to dbp
-                if (hr in 30..220 || spo2 in 70..100 || (sbp in 60..240 && dbp in 30..150) || temp > 0f || resp in 5..60) {
+                if (resp in 5..60) _liveRespRate.value = resp
+                if (temp > 0f) _liveTemp.value = temp
+                if (hr in 30..220 || spo2 in 70..100 || (sbp in 60..240 && dbp in 30..150 && sbp > dbp) || temp > 0f || resp in 5..60) {
                     _historySamples.tryEmit(
                         listOf(
                             HealthSample(
@@ -804,7 +880,9 @@ class RingBleManager(private val context: Context) {
                 val validBp = sbp in 60..240 && dbp in 30..150 && sbp > dbp
                 if (validBp) _liveBp.value = sbp to dbp
                 if (hr in 30..220) _liveHeartRate.value = hr
+                if (hrv in 1..250) _liveHrv.value = hrv
                 if (spo2 in 70..100) _liveSpo2.value = spo2
+                if (temp > 0f) _liveTemp.value = temp
                 _historySamples.tryEmit(
                     listOf(
                         HealthSample(
@@ -822,6 +900,7 @@ class RingBleManager(private val context: Context) {
             7 -> if (payload.isNotEmpty()) {
                 val resp = payload[0].toInt() and 0xFF
                 if (resp in 5..60) {
+                    _liveRespRate.value = resp
                     _historySamples.tryEmit(listOf(HealthSample(timestampMs = now, respiratoryRate = resp)))
                 }
             }
@@ -832,8 +911,10 @@ class RingBleManager(private val context: Context) {
                 val dist = (payload[3].toInt() and 0xFF) or ((payload[4].toInt() and 0xFF) shl 8)
                 val cal = (payload[5].toInt() and 0xFF) or ((payload[6].toInt() and 0xFF) shl 8)
                 val hr = payload[7].toInt() and 0xFF
-                val sbp = payload[8].toInt() and 0xFF
-                val dbp = payload[9].toInt() and 0xFF
+                val bpA = payload[8].toInt() and 0xFF
+                val bpB = payload[9].toInt() and 0xFF
+                val sbp = maxOf(bpA, bpB)
+                val dbp = minOf(bpA, bpB)
                 val spo2 = payload[10].toInt() and 0xFF
                 val resp = payload[11].toInt() and 0xFF
                 val temp = YcProtocol.parseTempPair(payload[12].toInt() and 0xFF, payload[13].toInt() and 0xFF)
@@ -841,6 +922,8 @@ class RingBleManager(private val context: Context) {
                 if (hr in 30..220) _liveHeartRate.value = hr
                 if (spo2 in 70..100) _liveSpo2.value = spo2
                 if (sbp in 60..240 && dbp in 30..150 && sbp > dbp) _liveBp.value = sbp to dbp
+                if (resp in 5..60) _liveRespRate.value = resp
+                if (temp > 0f) _liveTemp.value = temp
                 _historySamples.tryEmit(
                     listOf(
                         HealthSample(
@@ -883,6 +966,7 @@ class RingBleManager(private val context: Context) {
             }
             17, 19, 21, 23, 24, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52 -> {
                 historyBuffer.write(payload)
+                scheduleResponseTimeout(5)
             }
             128 -> {
                 if (!historyParsed && historyBuffer.size() > 0) {
@@ -915,32 +999,10 @@ class RingBleManager(private val context: Context) {
     }
 
     private fun sendNoResponseAck(packet: ByteArray) {
-        scope.launch {
-            var waited = 0
-            while (isWriteBusy && waited < 500) {
-                delay(20L)
-                waited += 20
-            }
-            sendRawWrite(packet)
+        if (gatt == null || writeChar == null) return
+        synchronized(sendQueue) {
+            ackQueue.addLast(packet)
         }
-    }
-
-    private fun sendRawWrite(packet: ByteArray) {
-        val g = gatt ?: return
-        val wc = writeChar ?: return
-        logBle("TX", packet)
-        isWriteBusy = true
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(wc, packet, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-            } else {
-                @Suppress("DEPRECATION")
-                wc.value = packet
-                @Suppress("DEPRECATION")
-                g.writeCharacteristic(wc)
-            }
-        } catch (_: SecurityException) {
-            isWriteBusy = false
-        }
+        drainQueue()
     }
 }

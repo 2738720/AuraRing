@@ -139,17 +139,37 @@ class RingLocalStore(context: Context) : SQLiteOpenHelper(context, "auraring.db"
         db.beginTransaction()
         try {
             for (s in samples) {
+                var merged = s
+                db.rawQuery(
+                    "SELECT steps, heart_rate, spo2, systolic_bp, diastolic_bp, respiratory_rate, hrv, cvrr, temperature_c FROM health_samples WHERE timestamp_ms = ?",
+                    arrayOf(s.timestampMs.toString())
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        merged = HealthSample(
+                            timestampMs = s.timestampMs,
+                            steps = maxOf(s.steps, c.getInt(0)),
+                            heartRate = if (s.heartRate > 0) s.heartRate else c.getInt(1),
+                            spo2 = if (s.spo2 > 0) s.spo2 else c.getInt(2),
+                            systolicBp = if (s.systolicBp > 0) s.systolicBp else c.getInt(3),
+                            diastolicBp = if (s.diastolicBp > 0) s.diastolicBp else c.getInt(4),
+                            respiratoryRate = if (s.respiratoryRate > 0) s.respiratoryRate else c.getInt(5),
+                            hrv = if (s.hrv > 0) s.hrv else c.getInt(6),
+                            cvrr = if (s.cvrr > 0) s.cvrr else c.getInt(7),
+                            temperatureC = if (s.temperatureC > 0f) s.temperatureC else c.getFloat(8)
+                        )
+                    }
+                }
                 val cv = ContentValues().apply {
-                    put("timestamp_ms", s.timestampMs)
-                    put("steps", s.steps)
-                    put("heart_rate", s.heartRate)
-                    put("spo2", s.spo2)
-                    put("systolic_bp", s.systolicBp)
-                    put("diastolic_bp", s.diastolicBp)
-                    put("respiratory_rate", s.respiratoryRate)
-                    put("hrv", s.hrv)
-                    put("cvrr", s.cvrr)
-                    put("temperature_c", s.temperatureC)
+                    put("timestamp_ms", merged.timestampMs)
+                    put("steps", merged.steps)
+                    put("heart_rate", merged.heartRate)
+                    put("spo2", merged.spo2)
+                    put("systolic_bp", merged.systolicBp)
+                    put("diastolic_bp", merged.diastolicBp)
+                    put("respiratory_rate", merged.respiratoryRate)
+                    put("hrv", merged.hrv)
+                    put("cvrr", merged.cvrr)
+                    put("temperature_c", merged.temperatureC)
                 }
                 db.insertWithOnConflict("health_samples", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             }
