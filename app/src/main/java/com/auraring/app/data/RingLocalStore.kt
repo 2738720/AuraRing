@@ -79,6 +79,24 @@ class RingLocalStore(context: Context) : SQLiteOpenHelper(context, "auraring.db"
         prefs.edit().putLong("last_sleep_notif_end", endMs).apply()
     }
 
+    fun isBatteryNotifEnabled(): Boolean = prefs.getBoolean("battery_notif", true)
+
+    fun setBatteryNotifEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("battery_notif", enabled).apply()
+    }
+
+    fun wasLowBatteryNotified(): Boolean = prefs.getBoolean("low_bat_notified", false)
+
+    fun setLowBatteryNotified(v: Boolean) {
+        prefs.edit().putBoolean("low_bat_notified", v).apply()
+    }
+
+    fun wasFullBatteryNotified(): Boolean = prefs.getBoolean("full_bat_notified", false)
+
+    fun setFullBatteryNotified(v: Boolean) {
+        prefs.edit().putBoolean("full_bat_notified", v).apply()
+    }
+
     fun loadSettings(): RingSettings = RingSettings(
         stepGoal = prefs.getInt("step_goal", 8000),
         sleepGoalHours = prefs.getInt("sleep_goal", 8),

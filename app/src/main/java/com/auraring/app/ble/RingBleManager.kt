@@ -53,6 +53,7 @@ class RingBleManager(private val context: Context) {
     private val sendQueue = ConcurrentLinkedQueue<ByteArray>()
     private var isSending = false
     private var scanJob: Job? = null
+    private var batteryPollJob: Job? = null
 
     // History reassembly buffer
     private var activeHistoryType = 0
@@ -179,6 +180,8 @@ class RingBleManager(private val context: Context) {
     }
 
     fun disconnect() {
+        batteryPollJob?.cancel()
+        batteryPollJob = null
         sendQueue.clear()
         isSending = false
         try {
@@ -305,6 +308,20 @@ class RingBleManager(private val context: Context) {
                 // Sync time first, then pull device info & health history
                 enqueue(YcProtocol.buildPacket(YcProtocol.CMD_SET_TIME, YcProtocol.makeTimePayload()))
                 syncAllData()
+                startBatteryPolling()
+            }
+        }
+
+        private fun startBatteryPolling() {
+            batteryPollJob?.cancel()
+            batteryPollJob = scope.launch {
+                while (_connectionState.value == ConnectionState.READY) {
+                    val waitMs = if (_deviceInfo.value.batteryState == 1) 120_000L else 600_000L
+                    delay(waitMs)
+                    if (_connectionState.value == ConnectionState.READY) {
+                        enqueue(YcProtocol.makeDeviceInfoPacket())
+                    }
+                }
             }
         }
 

@@ -158,6 +158,7 @@ fun AuraRingApp(
     val settings by vm.settings.collectAsState()
     val demoMode by vm.demoMode.collectAsState()
     val morningNotifEnabled by vm.morningNotifEnabled.collectAsState()
+    val batteryNotifEnabled by vm.batteryNotifEnabled.collectAsState()
     val isMeasuring by vm.isMeasuring.collectAsState()
     val isWorkoutActive by vm.isWorkoutActive.collectAsState()
     val workoutSeconds by vm.workoutSeconds.collectAsState()
@@ -274,6 +275,7 @@ fun AuraRingApp(
                     settings = settings,
                     demoMode = demoMode,
                     morningNotifEnabled = morningNotifEnabled,
+                    batteryNotifEnabled = batteryNotifEnabled,
                     lastRingName = vm.getLastRingName(),
                     onStartScan = {
                         onRequestPermissions()
@@ -293,6 +295,10 @@ fun AuraRingApp(
                     onToggleMorningNotif = {
                         onRequestPermissions()
                         vm.setMorningNotifEnabled(it)
+                    },
+                    onToggleBatteryNotif = {
+                        onRequestPermissions()
+                        vm.setBatteryNotifEnabled(it)
                     },
                     onTestNotification = {
                         onRequestPermissions()

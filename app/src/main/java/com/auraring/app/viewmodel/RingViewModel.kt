@@ -45,6 +45,9 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     private val _morningNotifEnabled = MutableStateFlow(store.isMorningNotifEnabled())
     val morningNotifEnabled: StateFlow<Boolean> = _morningNotifEnabled.asStateFlow()
 
+    private val _batteryNotifEnabled = MutableStateFlow(store.isBatteryNotifEnabled())
+    val batteryNotifEnabled: StateFlow<Boolean> = _batteryNotifEnabled.asStateFlow()
+
     private val _samples = MutableStateFlow(store.loadRecentSamples())
     private val _sleepSessions = MutableStateFlow(store.loadSleepSessions())
     private val _settings = MutableStateFlow(store.loadSettings())
@@ -141,6 +144,33 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        viewModelScope.launch {
+            ble.deviceInfo.collect { info ->
+                if (!_batteryNotifEnabled.value || info.deviceId == 0) return@collect
+                val pct = info.batteryPercent
+                val state = info.batteryState // 0=normal, 1=charging, 2=full
+
+                // Low battery alert (<=20% and not charging)
+                if (pct in 1..20 && state == 0) {
+                    if (!store.wasLowBatteryNotified()) {
+                        store.setLowBatteryNotified(true)
+                        com.auraring.app.notifications.SleepNotificationHelper.showLowBattery(getApplication(), pct)
+                    }
+                } else if (pct > 25 || state != 0) {
+                    store.setLowBatteryNotified(false)
+                }
+
+                // Full battery alert (state==2 or >=99% while on charger)
+                if (state == 2 || (state == 1 && pct >= 99)) {
+                    if (!store.wasFullBatteryNotified()) {
+                        store.setFullBatteryNotified(true)
+                        com.auraring.app.notifications.SleepNotificationHelper.showFullBattery(getApplication(), pct)
+                    }
+                } else if (pct < 95 || state == 0) {
+                    store.setFullBatteryNotified(false)
+                }
+            }
+        }
     }
 
     fun startScan() = ble.startScan()
@@ -171,6 +201,11 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     fun setMorningNotifEnabled(enabled: Boolean) {
         store.setMorningNotifEnabled(enabled)
         _morningNotifEnabled.value = enabled
+    }
+
+    fun setBatteryNotifEnabled(enabled: Boolean) {
+        store.setBatteryNotifEnabled(enabled)
+        _batteryNotifEnabled.value = enabled
     }
 
     fun sendTestSleepNotification() {

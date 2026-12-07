@@ -61,6 +61,7 @@ fun SettingsScreen(
     settings: RingSettings,
     demoMode: Boolean,
     morningNotifEnabled: Boolean,
+    batteryNotifEnabled: Boolean,
     lastRingName: String?,
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
@@ -72,6 +73,7 @@ fun SettingsScreen(
     onUpdateSettings: (RingSettings) -> Unit,
     onToggleDemo: (Boolean) -> Unit,
     onToggleMorningNotif: (Boolean) -> Unit,
+    onToggleBatteryNotif: (Boolean) -> Unit,
     onTestNotification: () -> Unit,
     onExportCsv: () -> Unit,
     onBackupJson: () -> Unit,
@@ -309,6 +311,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(6.dp))
                 SettingSwitchRow("Preview Demo Mode", demoMode, onToggleDemo)
                 SettingSwitchRow("Morning Wake-Up Sleep Summary", morningNotifEnabled, onToggleMorningNotif)
+                SettingSwitchRow("Battery Alerts (Low ≤20% & Full)", batteryNotifEnabled, onToggleBatteryNotif)
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = onTestNotification,
