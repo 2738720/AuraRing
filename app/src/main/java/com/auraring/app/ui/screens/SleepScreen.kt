@@ -40,6 +40,7 @@ import com.auraring.app.model.MetricGuide
 import com.auraring.app.model.RingSettings
 import com.auraring.app.model.SleepSession
 import com.auraring.app.model.SleepStageType
+import com.auraring.app.ui.components.DateNavigatorBar
 import com.auraring.app.ui.components.MetricDetailDialog
 import com.auraring.app.ui.components.MetricRangeBar
 import com.auraring.app.ui.components.ScoreRingGauge
@@ -52,9 +53,14 @@ import kotlin.math.roundToInt
 
 @Composable
 fun SleepScreen(
+    selectedDateMs: Long,
+    isToday: Boolean,
     sessions: List<SleepSession>,
     samples: List<HealthSample>,
-    settings: RingSettings
+    settings: RingSettings,
+    onPrevDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onJumpToday: () -> Unit
 ) {
     val latest = sessions.firstOrNull()
     val dateFmt = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
@@ -72,6 +78,16 @@ fun SleepScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            DateNavigatorBar(
+                selectedDateMs = selectedDateMs,
+                isToday = isToday,
+                onPrevDay = onPrevDay,
+                onNextDay = onNextDay,
+                onJumpToday = onJumpToday
+            )
+        }
+
         if (latest == null) {
             item {
                 AuraCard {

@@ -55,14 +55,17 @@ class RingBleManager(private val context: Context) {
     private var writeChar: BluetoothGattCharacteristic? = null
     private var notifyChar: BluetoothGattCharacteristic? = null
     private var enablingWriteCharCccd = false
+    private var mtuRequested = false
 
     private val sendQueue = ConcurrentLinkedQueue<ByteArray>()
-    private var isSending = false
+    @Volatile private var awaitingResponse = false
+    private var responseTimeoutJob: Job? = null
     private var scanJob: Job? = null
-    private var batteryPollJob: Job? = null
+    private var autoSyncJob: Job? = null
 
     private var activeHistoryType = 0
     private val historyBuffer = ByteArrayOutputStream()
+    private val rxBuffer = ByteArrayOutputStream()
 
     private val _connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -91,10 +94,10 @@ class RingBleManager(private val context: Context) {
     private val _liveBp = MutableStateFlow(0 to 0)
     val liveBp: StateFlow<Pair<Int, Int>> = _liveBp.asStateFlow()
 
-    private val _historySamples = MutableSharedFlow<List<HealthSample>>(extraBufferCapacity = 8)
+    private val _historySamples = MutableSharedFlow<List<HealthSample>>(extraBufferCapacity = 16)
     val historySamples: SharedFlow<List<HealthSample>> = _historySamples.asSharedFlow()
 
-    private val _sleepSessions = MutableSharedFlow<List<SleepSession>>(extraBufferCapacity = 8)
+    private val _sleepSessions = MutableSharedFlow<List<SleepSession>>(extraBufferCapacity = 16)
     val sleepSessions: SharedFlow<List<SleepSession>> = _sleepSessions.asSharedFlow()
 
     private val _statusMessage = MutableStateFlow("Tap Scan to find your ring")
@@ -154,6 +157,7 @@ class RingBleManager(private val context: Context) {
             val addr = device.address ?: return
             val rawBytes = result.scanRecord?.bytes
             val hex = rawBytes?.joinToString("") { "%02X".format(it) } ?: ""
+
             val safeName = try {
                 if (hasConnectPermission()) device.name else null
             } catch (_: SecurityException) {
@@ -167,8 +171,7 @@ class RingBleManager(private val context: Context) {
                     advName.startsWith("TK", ignoreCase = true) ||
                     advName.contains("smart", ignoreCase = true)))
 
-            val name = advName
-                ?: if (isYc) "Smart Ring ($addr)" else "BLE Device ($addr)"
+            val name = advName ?: if (isYc) "Smart Ring ($addr)" else "BLE Device ($addr)"
 
             synchronized(scanMap) {
                 scanMap[addr] = ScannedRing(
@@ -199,8 +202,7 @@ class RingBleManager(private val context: Context) {
             _statusMessage.value = "Please turn on Bluetooth"
             return
         }
-        val scanner = btAdapter.bluetoothLeScanner
-        if (scanner == null) {
+        val scanner = btAdapter.bluetoothLeScanner ?: run {
             _statusMessage.value = "Bluetooth LE scanner unavailable"
             return
         }
@@ -210,7 +212,7 @@ class RingBleManager(private val context: Context) {
         seedBondedAndConnectedDevices()
 
         _connectionState.value = ConnectionState.SCANNING
-        _statusMessage.value = "Scanning nearby Bluetooth devices..."
+        _statusMessage.value = "Scanning for smart rings..."
 
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
@@ -241,7 +243,7 @@ class RingBleManager(private val context: Context) {
         }
         if (_connectionState.value == ConnectionState.SCANNING) {
             _connectionState.value = ConnectionState.DISCONNECTED
-            _statusMessage.value = if (_scannedRings.value.isEmpty()) "No BLE devices found" else "Select your ring to connect"
+            _statusMessage.value = if (_scannedRings.value.isEmpty()) "No compatible rings found" else "Select your ring to connect"
         }
     }
 
@@ -273,7 +275,7 @@ class RingBleManager(private val context: Context) {
                     _connectionState.value = ConnectionState.DISCONNECTED
                     _statusMessage.value = "Could not open GATT connection"
                 }
-            } catch (e: SecurityException) {
+            } catch (_: SecurityException) {
                 _connectionState.value = ConnectionState.DISCONNECTED
                 _statusMessage.value = "Bluetooth permission error"
             }
@@ -285,10 +287,14 @@ class RingBleManager(private val context: Context) {
     }
 
     private fun disconnectInternal(resetStatus: Boolean) {
-        batteryPollJob?.cancel()
-        batteryPollJob = null
+        autoSyncJob?.cancel()
+        autoSyncJob = null
+        responseTimeoutJob?.cancel()
+        responseTimeoutJob = null
         sendQueue.clear()
-        isSending = false
+        awaitingResponse = false
+        rxBuffer.reset()
+        historyBuffer.reset()
         try {
             gatt?.disconnect()
             gatt?.close()
@@ -319,11 +325,22 @@ class RingBleManager(private val context: Context) {
     }
 
     fun toggleRealTimeHeart(start: Boolean) {
-        enqueue(YcProtocol.makeRealTimeMeasurePacket(start, 1))
+        if (start) {
+            enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_HEART_SWITCH, byteArrayOf(1)))
+            enqueue(YcProtocol.makeRealTimeMeasurePacket(true, 1))
+        } else {
+            enqueue(YcProtocol.buildPacket(YcProtocol.CMD_APP_HEART_SWITCH, byteArrayOf(0)))
+            enqueue(YcProtocol.makeRealTimeMeasurePacket(false, 1))
+        }
     }
 
     fun toggleSportMode(start: Boolean, sportType: Int = 1) {
         enqueue(YcProtocol.makeSportModePacket(start, sportType))
+        if (start) {
+            enqueue(YcProtocol.makeRealTimeMeasurePacket(true, 1))
+        } else {
+            enqueue(YcProtocol.makeRealTimeMeasurePacket(false, 1))
+        }
     }
 
     fun enqueue(packet: ByteArray) {
@@ -332,12 +349,24 @@ class RingBleManager(private val context: Context) {
         drainQueue()
     }
 
+    @Synchronized
     private fun drainQueue() {
-        if (isSending) return
+        if (awaitingResponse) return
         val next = sendQueue.poll() ?: return
         val g = gatt ?: return
         val wc = writeChar ?: return
-        isSending = true
+        awaitingResponse = true
+
+        val group = next[0].toInt() and 0xFF
+        val timeoutMs = if (group == 5) 6000L else 2500L
+        responseTimeoutJob?.cancel()
+        responseTimeoutJob = scope.launch {
+            delay(timeoutMs)
+            if (awaitingResponse) {
+                awaitingResponse = false
+                drainQueue()
+            }
+        }
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -349,8 +378,14 @@ class RingBleManager(private val context: Context) {
                 g.writeCharacteristic(wc)
             }
         } catch (_: SecurityException) {
-            isSending = false
+            awaitingResponse = false
         }
+    }
+
+    private fun completeCurrentCommand() {
+        responseTimeoutJob?.cancel()
+        awaitingResponse = false
+        drainQueue()
     }
 
     private fun enableIndication(char: BluetoothGattCharacteristic) {
@@ -372,11 +407,13 @@ class RingBleManager(private val context: Context) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 _connectionState.value = ConnectionState.DISCOVERING_SERVICES
                 _statusMessage.value = "Connected, reading services..."
+                mtuRequested = false
                 mainHandler.post { gatt.discoverServices() }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                batteryPollJob?.cancel()
+                autoSyncJob?.cancel()
+                responseTimeoutJob?.cancel()
                 sendQueue.clear()
-                isSending = false
+                awaitingResponse = false
                 _connectionState.value = ConnectionState.DISCONNECTED
                 _statusMessage.value = if (status != 0) "Connection failed (status $status)" else "Ring disconnected"
                 try {
@@ -418,36 +455,54 @@ class RingBleManager(private val context: Context) {
                 writeChar?.let { enableIndication(it) }
             } else {
                 _connectionState.value = ConnectionState.READY
-                _statusMessage.value = "Connected • Syncing..."
-                enqueue(YcProtocol.buildPacket(YcProtocol.CMD_SET_TIME, YcProtocol.makeTimePayload()))
-                syncAllData()
-                startBatteryPolling()
-            }
-        }
-
-        private fun startBatteryPolling() {
-            batteryPollJob?.cancel()
-            batteryPollJob = scope.launch {
-                while (_connectionState.value == ConnectionState.READY) {
-                    val waitMs = if (_deviceInfo.value.batteryState == 1) 120_000L else 600_000L
-                    delay(waitMs)
-                    if (_connectionState.value == ConnectionState.READY) {
-                        enqueue(YcProtocol.makeDeviceInfoPacket())
+                _statusMessage.value = "Connected • Negotiating MTU..."
+                if (!mtuRequested) {
+                    mtuRequested = true
+                    mainHandler.post { gatt.requestMtu(247) }
+                    // Fallback if onMtuChanged doesn't fire within 1.5s
+                    scope.launch {
+                        delay(1500L)
+                        if (sendQueue.isEmpty() && !awaitingResponse && _connectionState.value == ConnectionState.READY) {
+                            beginInitialSync()
+                        }
                     }
+                } else {
+                    beginInitialSync()
                 }
             }
         }
 
-        override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            isSending = false
-            drainQueue()
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            Log.d(tag, "MTU changed to $mtu (status=$status)")
+            if (_connectionState.value == ConnectionState.READY) {
+                beginInitialSync()
+            }
+        }
+
+        private fun beginInitialSync() {
+            if (_statusMessage.value == "Synced") return
+            enqueue(YcProtocol.buildPacket(YcProtocol.CMD_SET_TIME, YcProtocol.makeTimePayload()))
+            syncAllData()
+            startAutoSyncLoop()
+        }
+
+        private fun startAutoSyncLoop() {
+            autoSyncJob?.cancel()
+            autoSyncJob = scope.launch {
+                while (_connectionState.value == ConnectionState.READY) {
+                    delay(180_000L) // Auto-resync every 3 minutes
+                    if (_connectionState.value == ConnectionState.READY) {
+                        syncAllData()
+                    }
+                }
+            }
         }
 
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             @Suppress("DEPRECATION")
             val data = characteristic.value ?: return
-            handleIncomingPacket(data)
+            onBytesReceived(data)
         }
 
         override fun onCharacteristicChanged(
@@ -455,23 +510,57 @@ class RingBleManager(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            handleIncomingPacket(value)
+            onBytesReceived(value)
+        }
+    }
+
+    private fun onBytesReceived(chunk: ByteArray) {
+        if (chunk.isEmpty()) return
+        synchronized(rxBuffer) {
+            rxBuffer.write(chunk)
+            var bytes = rxBuffer.toByteArray()
+            while (bytes.size >= 6) {
+                val len = (bytes[2].toInt() and 0xFF) or ((bytes[3].toInt() and 0xFF) shl 8)
+                if (len < 6 || len > 4096) {
+                    // Resync if malformed length
+                    rxBuffer.reset()
+                    return
+                }
+                if (bytes.size < len) {
+                    // Wait for remaining chunks
+                    return
+                }
+                val packet = bytes.copyOfRange(0, len)
+                val remaining = bytes.copyOfRange(len, bytes.size)
+                rxBuffer.reset()
+                if (remaining.isNotEmpty()) rxBuffer.write(remaining)
+                handleIncomingPacket(packet)
+                bytes = rxBuffer.toByteArray()
+            }
         }
     }
 
     private fun handleIncomingPacket(packet: ByteArray) {
-        if (packet.size < 6) return
         val group = packet[0].toInt() and 0xFF
         val key = packet[1].toInt() and 0xFF
-        val len = (packet[2].toInt() and 0xFF) or ((packet[3].toInt() and 0xFF) shl 8)
-        if (len < 6 || len > packet.size) return
-        val payload = packet.copyOfRange(4, len - 2)
+        val payload = packet.copyOfRange(4, packet.size - 2)
 
         when (group) {
-            1 -> if (key == 0) _statusMessage.value = "Connected"
-            2 -> handleGetPacket(key, payload)
+            1 -> {
+                if (key == 0) _statusMessage.value = "Connected"
+                completeCurrentCommand()
+            }
+            2 -> {
+                handleGetPacket(key, payload)
+                completeCurrentCommand()
+            }
+            3 -> {
+                // App control ACK (e.g. AppHeartSwitch, AppFindDevice)
+                completeCurrentCommand()
+            }
             5 -> handleHealthPacket(key, payload)
             6 -> handleRealPacket(key, payload)
+            else -> completeCurrentCommand()
         }
     }
 
@@ -529,24 +618,44 @@ class RingBleManager(private val context: Context) {
             2, 4, 6, 8, 9 -> {
                 activeHistoryType = key
                 historyBuffer.reset()
-                if (payload.size <= 2) _statusMessage.value = "Synced"
+                if (payload.size <= 2) {
+                    // 0 records for this history type -> move to next command
+                    _statusMessage.value = "Synced"
+                    completeCurrentCommand()
+                }
             }
             17, 19, 21, 23, 24 -> historyBuffer.write(payload)
             128 -> {
-                if (payload.size < 6) return
-                val expectedCrc = (payload[4].toInt() and 0xFF) or ((payload[5].toInt() and 0xFF) shl 8)
-                val raw = historyBuffer.toByteArray()
-                val actualCrc = YcProtocol.crc16(raw)
-                val crcOk = actualCrc == expectedCrc
-                enqueue(YcProtocol.makeHistoryBlockAckPacket(crcOk))
-                if (!crcOk) return
-                when (activeHistoryType) {
-                    9 -> YcProtocol.parseHistoryAll(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
-                    6 -> YcProtocol.parseHistoryHeart(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
-                    8 -> YcProtocol.parseHistoryBlood(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
-                    4 -> YcProtocol.parseHistorySleep(raw).takeIf { it.isNotEmpty() }?.let { _sleepSessions.tryEmit(it) }
+                if (payload.size >= 6) {
+                    val expectedCrc = (payload[4].toInt() and 0xFF) or ((payload[5].toInt() and 0xFF) shl 8)
+                    val raw = historyBuffer.toByteArray()
+                    val actualCrc = YcProtocol.crc16(raw)
+                    val crcOk = actualCrc == expectedCrc
+                    // Send block ACK directly
+                    val ack = YcProtocol.makeHistoryBlockAckPacket(crcOk)
+                    val g = gatt
+                    val wc = writeChar
+                    if (g != null && wc != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            g.writeCharacteristic(wc, ack, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            wc.value = ack
+                            @Suppress("DEPRECATION")
+                            g.writeCharacteristic(wc)
+                        }
+                    }
+                    if (crcOk) {
+                        when (activeHistoryType) {
+                            9 -> YcProtocol.parseHistoryAll(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
+                            6 -> YcProtocol.parseHistoryHeart(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
+                            8 -> YcProtocol.parseHistoryBlood(raw).takeIf { it.isNotEmpty() }?.let { _historySamples.tryEmit(it) }
+                            4 -> YcProtocol.parseHistorySleep(raw).takeIf { it.isNotEmpty() }?.let { _sleepSessions.tryEmit(it) }
+                        }
+                    }
                 }
                 _statusMessage.value = "Synced"
+                completeCurrentCommand()
             }
         }
     }

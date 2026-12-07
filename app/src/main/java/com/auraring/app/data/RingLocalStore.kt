@@ -159,7 +159,7 @@ class RingLocalStore(context: Context) : SQLiteOpenHelper(context, "auraring.db"
         }
     }
 
-    fun loadRecentSamples(limit: Int = 200): List<HealthSample> {
+    fun loadRecentSamples(limit: Int = 2000): List<HealthSample> {
         val list = mutableListOf<HealthSample>()
         readableDatabase.rawQuery(
             "SELECT * FROM health_samples ORDER BY timestamp_ms DESC LIMIT ?",
@@ -211,7 +211,7 @@ class RingLocalStore(context: Context) : SQLiteOpenHelper(context, "auraring.db"
         }
     }
 
-    fun loadSleepSessions(limit: Int = 14): List<SleepSession> {
+    fun loadSleepSessions(limit: Int = 60): List<SleepSession> {
         val list = mutableListOf<SleepSession>()
         readableDatabase.rawQuery(
             "SELECT * FROM sleep_sessions ORDER BY start_ms DESC LIMIT ?",

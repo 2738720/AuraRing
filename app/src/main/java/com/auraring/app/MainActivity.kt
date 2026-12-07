@@ -113,6 +113,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        vm.autoSyncOrReconnect()
+    }
+
     private fun requestBlePermissions() {
         val perms = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -161,6 +166,8 @@ fun AuraRingApp(
     val bp by vm.liveBp.collectAsState()
     val samples by vm.displaySamples.collectAsState()
     val sleepSessions by vm.displaySleepSessions.collectAsState()
+    val selectedDateMs by vm.selectedDateMs.collectAsState()
+    val isToday by vm.isTodaySelected.collectAsState()
     val readiness by vm.readiness.collectAsState()
     val scannedRings by vm.scannedRings.collectAsState()
     val settings by vm.settings.collectAsState()
@@ -257,6 +264,8 @@ fun AuraRingApp(
             when (selectedTab) {
                 0 -> TodayScreen(
                     connectionState = connectionState,
+                    selectedDateMs = selectedDateMs,
+                    isToday = isToday,
                     readiness = readiness,
                     activity = activity,
                     heartRate = heartRate,
@@ -264,11 +273,23 @@ fun AuraRingApp(
                     bp = bp,
                     samples = samples,
                     settings = settings,
+                    onPrevDay = { vm.prevDay() },
+                    onNextDay = { vm.nextDay() },
+                    onJumpToday = { vm.jumpToToday() },
                     onSyncNow = { vm.syncNow() },
                     onGoToLive = { selectedTab = 2 },
                     onGoToRing = { selectedTab = 3 }
                 )
-                1 -> SleepScreen(sleepSessions, samples, settings)
+                1 -> SleepScreen(
+                    selectedDateMs = selectedDateMs,
+                    isToday = isToday,
+                    sessions = sleepSessions,
+                    samples = samples,
+                    settings = settings,
+                    onPrevDay = { vm.prevDay() },
+                    onNextDay = { vm.nextDay() },
+                    onJumpToday = { vm.jumpToToday() }
+                )
                 2 -> LiveScreen(
                     connectionState = connectionState,
                     demoMode = demoMode,

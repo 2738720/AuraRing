@@ -46,6 +46,7 @@ import com.auraring.app.model.MetricEvaluators
 import com.auraring.app.model.MetricGuide
 import com.auraring.app.model.ReadinessSummary
 import com.auraring.app.model.RingSettings
+import com.auraring.app.ui.components.DateNavigatorBar
 import com.auraring.app.ui.components.MetricDetailDialog
 import com.auraring.app.ui.components.MetricRangeBar
 import com.auraring.app.ui.components.ScoreRingGauge
@@ -55,6 +56,8 @@ import com.auraring.app.ui.theme.AuraColors
 @Composable
 fun TodayScreen(
     connectionState: ConnectionState,
+    selectedDateMs: Long,
+    isToday: Boolean,
     readiness: ReadinessSummary,
     activity: LiveActivity,
     heartRate: Int,
@@ -62,6 +65,9 @@ fun TodayScreen(
     bp: Pair<Int, Int>,
     samples: List<HealthSample>,
     settings: RingSettings,
+    onPrevDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onJumpToday: () -> Unit,
     onSyncNow: () -> Unit,
     onGoToLive: () -> Unit,
     onGoToRing: () -> Unit
@@ -93,6 +99,16 @@ fun TodayScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            DateNavigatorBar(
+                selectedDateMs = selectedDateMs,
+                isToday = isToday,
+                onPrevDay = onPrevDay,
+                onNextDay = onNextDay,
+                onJumpToday = onJumpToday
+            )
+        }
+
         // 1. Material 3 Hero Readiness Card
         item {
             AuraCard {

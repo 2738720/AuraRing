@@ -87,11 +87,27 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)
 
-    val displaySamples: StateFlow<List<HealthSample>> = combine(_samples, _demoMode) { real, demo ->
-        if (demo) generateDemoSamples() else real
+    private val _selectedDateMs = MutableStateFlow(startOfDayMs(System.currentTimeMillis()))
+    val selectedDateMs: StateFlow<Long> = _selectedDateMs.asStateFlow()
+
+    val isTodaySelected: StateFlow<Boolean> = combine(_selectedDateMs, _demoMode) { sel, _ ->
+        sel >= startOfDayMs(System.currentTimeMillis())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val displaySamples: StateFlow<List<HealthSample>> = combine(_samples, _demoMode, _selectedDateMs) { real, demo, dayStart ->
+        val all = if (demo) generateDemoSamples() else real
+        val dayEnd = dayStart + 86_400_000L
+        all.filter { it.timestampMs in dayStart until dayEnd }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val displaySleepSessions: StateFlow<List<SleepSession>> = combine(_sleepSessions, _demoMode) { real, demo ->
+    val displaySleepSessions: StateFlow<List<SleepSession>> = combine(_sleepSessions, _demoMode, _selectedDateMs) { real, demo, dayStart ->
+        val all = if (demo) generateDemoSleep() else real
+        val dayEnd = dayStart + 86_400_000L
+        val forDay = all.filter { it.endTimeMs in dayStart until dayEnd }
+        if (forDay.isNotEmpty()) forDay else if (dayStart >= startOfDayMs(System.currentTimeMillis())) all else emptyList()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val allSleepSessions: StateFlow<List<SleepSession>> = combine(_sleepSessions, _demoMode) { real, demo ->
         if (demo) generateDemoSleep() else real
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -177,6 +193,40 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     fun stopScan() = ble.stopScan()
     fun hasScanPermission(): Boolean = ble.hasScanPermission()
     fun hasConnectPermission(): Boolean = ble.hasConnectPermission()
+
+    fun prevDay() {
+        _selectedDateMs.value -= 86_400_000L
+    }
+
+    fun nextDay() {
+        val today = startOfDayMs(System.currentTimeMillis())
+        if (_selectedDateMs.value < today) {
+            _selectedDateMs.value = (_selectedDateMs.value + 86_400_000L).coerceAtMost(today)
+        }
+    }
+
+    fun jumpToToday() {
+        _selectedDateMs.value = startOfDayMs(System.currentTimeMillis())
+    }
+
+    fun autoSyncOrReconnect() {
+        if (connectionState.value == ConnectionState.READY) {
+            ble.syncAllData()
+        } else if (connectionState.value == ConnectionState.DISCONNECTED && hasConnectPermission()) {
+            reconnectLast()
+        }
+    }
+
+    private fun startOfDayMs(ts: Long): Long {
+        val cal = java.util.Calendar.getInstance().apply {
+            timeInMillis = ts
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return cal.timeInMillis
+    }
 
     fun connect(ring: ScannedRing) {
         store.saveLastRing(ring.address, ring.name)

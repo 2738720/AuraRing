@@ -21,7 +21,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -352,4 +357,42 @@ fun MetricDetailDialog(
             }
         }
     )
+}
+
+@Composable
+fun DateNavigatorBar(
+    selectedDateMs: Long,
+    isToday: Boolean,
+    onPrevDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onJumpToday: () -> Unit
+) {
+    val label = if (isToday) {
+        "Today, " + java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(selectedDateMs))
+    } else {
+        java.text.SimpleDateFormat("EEE, MMM d", java.util.Locale.getDefault()).format(java.util.Date(selectedDateMs))
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(AuraColors.Surface)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onPrevDay) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous day", tint = AuraColors.TextPrimary)
+        }
+        TextButton(onClick = onJumpToday) {
+            Text(label, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+        }
+        IconButton(onClick = onNextDay, enabled = !isToday) {
+            Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "Next day",
+                tint = if (isToday) AuraColors.TextMuted else AuraColors.TextPrimary
+            )
+        }
+    }
 }
