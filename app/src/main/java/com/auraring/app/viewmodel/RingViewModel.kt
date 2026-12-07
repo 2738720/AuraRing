@@ -7,6 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.auraring.app.AuraRingApplication
 import com.auraring.app.ble.YcProtocol
 import com.auraring.app.health.HealthConnectStatusUi
+import com.auraring.app.update.AppUpdateManager
+import com.auraring.app.update.AppUpdateState
+import com.auraring.app.update.ReleaseInfo
 import com.auraring.app.model.ConnectionState
 import com.auraring.app.model.HealthSample
 import com.auraring.app.model.LiveActivity
@@ -35,6 +38,13 @@ class RingViewModel(application: Application) : AndroidViewModel(application) {
     private val ble = app.ble
     private val store = app.store
     private val healthConnect = app.healthConnect
+    private val updateManager = AppUpdateManager(application, store)
+
+    val updateState: StateFlow<AppUpdateState> = updateManager.state
+    val currentVersionName: String = updateManager.getCurrentVersionName()
+
+    private val _autoUpdateCheckEnabled = MutableStateFlow(store.isAutoUpdateCheckEnabled())
+    val autoUpdateCheckEnabled: StateFlow<Boolean> = _autoUpdateCheckEnabled.asStateFlow()
 
     val connectionState: StateFlow<ConnectionState> = ble.connectionState
     val scannedRings: StateFlow<List<ScannedRing>> = ble.scannedRings
@@ -193,6 +203,9 @@ class RingViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        viewModelScope.launch {
+            updateManager.checkForUpdates(manual = false)
+        }
     }
 
     fun startScan() = ble.startScan()
@@ -275,6 +288,25 @@ class RingViewModel(application: Application) : AndroidViewModel(application) {
         store.setBackgroundAutoMeasureEnabled(enabled)
         _bgAutoMeasure.value = enabled
         app.ensureBackgroundScheduling()
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        viewModelScope.launch { updateManager.checkForUpdates(manual = manual) }
+    }
+
+    fun downloadAndInstallUpdate(release: ReleaseInfo) {
+        viewModelScope.launch { updateManager.downloadAndInstall(release) }
+    }
+
+    fun launchUpdateInstaller(file: java.io.File) = updateManager.launchInstaller(file)
+    fun openInstallPermissionSettings() = updateManager.openInstallPermissionSettings()
+    fun skipUpdate(version: String) = updateManager.skipVersion(version)
+    fun postponeUpdate() = updateManager.postponeUpdate()
+    fun dismissUpdateDialog() = updateManager.dismiss()
+
+    fun setAutoUpdateCheckEnabled(enabled: Boolean) {
+        store.setAutoUpdateCheckEnabled(enabled)
+        _autoUpdateCheckEnabled.value = enabled
     }
 
     fun setDemoMode(enabled: Boolean) {

@@ -441,6 +441,18 @@ class RingLocalStore(context: Context) : SQLiteOpenHelper(context, "auraring.db"
         true
     }.getOrDefault(false)
 
+    fun getSkippedUpdateVersion(): String? = prefs.getString("skipped_update_version", null)
+    fun setSkippedUpdateVersion(version: String?) {
+        prefs.edit().apply {
+            if (version == null) remove("skipped_update_version") else putString("skipped_update_version", version)
+        }.apply()
+    }
+
+    fun isAutoUpdateCheckEnabled(): Boolean = prefs.getBoolean("auto_update_check", true)
+    fun setAutoUpdateCheckEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_update_check", enabled).apply()
+    }
+
     fun clearAllHealthData() {
         writableDatabase.apply {
             delete("health_samples", null, null)

@@ -12,28 +12,38 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -56,6 +66,7 @@ import com.auraring.app.ui.screens.SleepScreen
 import com.auraring.app.ui.screens.TodayScreen
 import com.auraring.app.ui.theme.AuraColors
 import com.auraring.app.ui.theme.AuraRingTheme
+import com.auraring.app.update.AppUpdateState
 import com.auraring.app.viewmodel.RingViewModel
 
 class MainActivity : ComponentActivity() {
@@ -214,6 +225,8 @@ fun AuraRingApp(
     val hcStatus by vm.hcStatus.collectAsState()
     val hcAutoSync by vm.hcAutoSync.collectAsState()
     val bgAutoMeasure by vm.bgAutoMeasure.collectAsState()
+    val updateState by vm.updateState.collectAsState()
+    val autoUpdateCheckEnabled by vm.autoUpdateCheckEnabled.collectAsState()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -413,9 +426,181 @@ fun AuraRingApp(
                     onToggleBgAutoMeasure = {
                         onRequestPermissions(null)
                         vm.setBackgroundAutoMeasureEnabled(it)
-                    }
+                    },
+                    currentVersionName = vm.currentVersionName,
+                    autoUpdateCheckEnabled = autoUpdateCheckEnabled,
+                    onToggleAutoUpdateCheck = { vm.setAutoUpdateCheckEnabled(it) },
+                    onCheckForUpdates = { vm.checkForUpdates(manual = true) }
                 )
             }
+        }
+    }
+
+    AppUpdateDialog(
+        state = updateState,
+        onUpdateNow = { vm.downloadAndInstallUpdate(it) },
+        onSkipVersion = { vm.skipUpdate(it) },
+        onLater = { vm.postponeUpdate() },
+        onDismiss = { vm.dismissUpdateDialog() },
+        onOpenInstallPermission = { vm.openInstallPermissionSettings() },
+        onLaunchInstaller = { vm.launchUpdateInstaller(it) },
+        onRetryCheck = { vm.checkForUpdates(manual = true) }
+    )
+}
+
+@Composable
+private fun AppUpdateDialog(
+    state: AppUpdateState,
+    onUpdateNow: (com.auraring.app.update.ReleaseInfo) -> Unit,
+    onSkipVersion: (String) -> Unit,
+    onLater: () -> Unit,
+    onDismiss: () -> Unit,
+    onOpenInstallPermission: () -> Unit,
+    onLaunchInstaller: (java.io.File) -> Unit,
+    onRetryCheck: () -> Unit
+) {
+    when (state) {
+        AppUpdateState.Idle -> Unit
+        AppUpdateState.Checking -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                title = { Text("Checking for Updates") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Checking GitHub Releases for a newer version of AuraRing…")
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onDismiss) { Text("Hide") }
+                }
+            )
+        }
+        is AppUpdateState.Available -> {
+            val sizeMb = if (state.release.sizeBytes > 0) {
+                String.format(java.util.Locale.US, "%.1f MB", state.release.sizeBytes / (1024f * 1024f))
+            } else ""
+            AlertDialog(
+                onDismissRequest = onLater,
+                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                title = { Text("Update Available • ${state.release.tagName}") },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (sizeMb.isNotEmpty()) {
+                            Text(
+                                "Package: ${state.release.apkName} ($sizeMb)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            state.release.releaseNotes.ifBlank { "A new release of AuraRing is ready to install." },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { onSkipVersion(state.release.version) }) { Text("Skip") }
+                        TextButton(onClick = onLater) { Text("Later") }
+                        Button(onClick = { onUpdateNow(state.release) }) { Text("Update") }
+                    }
+                }
+            )
+        }
+        is AppUpdateState.NeedsInstallPermission -> {
+            AlertDialog(
+                onDismissRequest = onLater,
+                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                title = { Text("Allow App Installs") },
+                text = {
+                    Text("Android requires permission for AuraRing to install update APKs. Tap Allow, enable \"Allow from this source\", then return and tap Continue.")
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = onLater) { Text("Later") }
+                        TextButton(onClick = onOpenInstallPermission) { Text("Allow") }
+                        Button(onClick = { onUpdateNow(state.release) }) { Text("Continue") }
+                    }
+                }
+            )
+        }
+        is AppUpdateState.Downloading -> {
+            val pct = (state.progress * 100).toInt()
+            AlertDialog(
+                onDismissRequest = {},
+                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                title = { Text("Downloading ${state.release.tagName}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LinearProgressIndicator(
+                            progress = { state.progress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            String.format(
+                                java.util.Locale.US,
+                                "%d%% • %.1f / %.1f MB",
+                                pct,
+                                state.downloadedMb,
+                                state.totalMb
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {}
+            )
+        }
+        is AppUpdateState.ReadyToInstall -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                title = { Text("Ready to Install • ${state.release.tagName}") },
+                text = { Text("The update APK has finished downloading. Tap Install if the system installer did not open automatically.") },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = onDismiss) { Text("Later") }
+                        Button(onClick = { onLaunchInstaller(state.apkFile) }) { Text("Install") }
+                    }
+                }
+            )
+        }
+        is AppUpdateState.UpToDate -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                title = { Text("You're Up to Date") },
+                text = { Text("AuraRing v${state.currentVersion} is already the latest version.") },
+                confirmButton = {
+                    Button(onClick = onDismiss) { Text("OK") }
+                }
+            )
+        }
+        is AppUpdateState.Error -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                title = { Text("Update Error") },
+                text = { Text(state.message) },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = onDismiss) { Text("Close") }
+                        Button(onClick = {
+                            val rel = state.release
+                            if (rel != null) onUpdateNow(rel) else onRetryCheck()
+                        }) { Text("Retry") }
+                    }
+                }
+            )
         }
     }
 }

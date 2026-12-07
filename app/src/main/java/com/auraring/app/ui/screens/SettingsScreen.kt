@@ -99,7 +99,11 @@ fun SettingsScreen(
     onOpenHealthConnectSettings: () -> Unit,
     onSyncHealthConnectNow: () -> Unit,
     onToggleHcAutoSync: (Boolean) -> Unit,
-    onToggleBgAutoMeasure: (Boolean) -> Unit
+    onToggleBgAutoMeasure: (Boolean) -> Unit,
+    currentVersionName: String,
+    autoUpdateCheckEnabled: Boolean,
+    onToggleAutoUpdateCheck: (Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit
 ) {
     var onlySmartRings by remember { mutableStateOf(true) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -534,8 +538,19 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                SettingDivider()
+                SettingSwitchRow("Check for Updates on Launch", autoUpdateCheckEnabled, onToggleAutoUpdateCheck)
+                Spacer(Modifier.height(6.dp))
+                FilledTonalButton(
+                    onClick = onCheckForUpdates,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = CircleShape
+                ) { Text("Check for Updates (v$currentVersionName)") }
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    "Offline only · No internet permission · Zero trackers or analytics.",
+                    "Private · Internet used only for GitHub Releases updates · Zero trackers or analytics.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
