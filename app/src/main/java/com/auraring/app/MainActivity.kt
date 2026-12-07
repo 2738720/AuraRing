@@ -170,6 +170,7 @@ fun AuraRingApp(
     val isToday by vm.isTodaySelected.collectAsState()
     val readiness by vm.readiness.collectAsState()
     val scannedRings by vm.scannedRings.collectAsState()
+    val bleLogs by vm.bleLogs.collectAsState()
     val settings by vm.settings.collectAsState()
     val demoMode by vm.demoMode.collectAsState()
     val morningNotifEnabled by vm.morningNotifEnabled.collectAsState()
@@ -315,6 +316,7 @@ fun AuraRingApp(
                     statusMessage = statusMessage,
                     deviceInfo = deviceInfo,
                     scannedRings = scannedRings,
+                    bleLogs = bleLogs,
                     settings = settings,
                     demoMode = demoMode,
                     morningNotifEnabled = morningNotifEnabled,

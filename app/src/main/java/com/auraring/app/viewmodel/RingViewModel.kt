@@ -38,6 +38,7 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     val scannedRings: StateFlow<List<ScannedRing>> = ble.scannedRings
     val statusMessage: StateFlow<String> = ble.statusMessage
     val connectedName: StateFlow<String?> = ble.connectedName
+    val bleLogs: StateFlow<List<String>> = ble.bleLogs
 
     private val _demoMode = MutableStateFlow(store.isDemoMode())
     val demoMode: StateFlow<Boolean> = _demoMode.asStateFlow()
@@ -286,6 +287,17 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
         val next = !_isMeasuring.value
         _isMeasuring.value = next
         ble.toggleRealTimeHeart(next)
+        if (next) {
+            measureAllJob?.cancel()
+            measureAllJob = viewModelScope.launch {
+                while (_isMeasuring.value) {
+                    delay(3000L)
+                    if (_isMeasuring.value) ble.pollLiveVitals()
+                }
+            }
+        } else {
+            measureAllJob?.cancel()
+        }
     }
 
     fun toggleMeasureAllNow() {
@@ -302,6 +314,7 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
         measureAllJob = viewModelScope.launch {
             for (sec in 20 downTo 1) {
                 _measureAllSecondsLeft.value = sec
+                if (sec % 4 == 0) ble.pollLiveVitals()
                 delay(1000L)
             }
             _measureAllSecondsLeft.value = 0

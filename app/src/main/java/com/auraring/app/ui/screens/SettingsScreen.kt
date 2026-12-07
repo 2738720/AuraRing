@@ -47,6 +47,7 @@ fun SettingsScreen(
     statusMessage: String,
     deviceInfo: RingDeviceInfo,
     scannedRings: List<ScannedRing>,
+    bleLogs: List<String>,
     settings: RingSettings,
     demoMode: Boolean,
     morningNotifEnabled: Boolean,
@@ -71,6 +72,7 @@ fun SettingsScreen(
 ) {
     var onlySmartRings by remember { mutableStateOf(true) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showBleLogs by remember { mutableStateOf(false) }
     val visibleRings = if (onlySmartRings) scannedRings.filter { it.isYcCompatible } else scannedRings
 
     LazyColumn(
@@ -321,6 +323,26 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                SettingSwitchRow("Show BLE Diagnostics Log", showBleLogs) { showBleLogs = it }
+                if (showBleLogs) {
+                    Spacer(Modifier.height(6.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AuraColors.Background)
+                            .padding(10.dp)
+                    ) {
+                        if (bleLogs.isEmpty()) {
+                            Text("No packets yet", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
+                        } else {
+                            bleLogs.takeLast(15).forEach { line ->
+                                Text(line, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextSecondary)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Text(
                     "Offline only · No internet permission · Zero trackers or analytics.",
                     style = MaterialTheme.typography.labelSmall,

@@ -32,14 +32,20 @@ object YcProtocol {
     const val CMD_SET_NOT_DISTURB = 0x010F    // 271
 
     const val CMD_GET_DEVICE_INFO = 0x0200    // 512
+    const val CMD_GET_CUR_HR = 0x0205         // 517
+    const val CMD_GET_CUR_BP = 0x0206         // 518
     const val CMD_GET_NOW_STEP = 0x020C       // 524
     const val CMD_GET_HISTORY_OUTLINE = 0x020D // 525
+    const val CMD_GET_REAL_TEMP = 0x020E      // 526
 
     const val CMD_APP_FIND_DEVICE = 0x0300    // 768
     const val CMD_APP_HEART_SWITCH = 0x0301   // 769
     const val CMD_APP_BLOOD_SWITCH = 0x0302   // 770
     const val CMD_APP_CONTROL_REAL = 0x0309   // 777
     const val CMD_APP_RUN_MODE = 0x030C       // 780
+    const val CMD_APP_PPG_HZ = 0x030F         // 783
+    const val CMD_APP_SPO2_SWITCH = 0x0310    // 784
+    const val CMD_APP_REAL_TEMP = 0x0318      // 792
 
     const val CMD_HEALTH_SPORT = 0x0502       // 1282
     const val CMD_HEALTH_SLEEP = 0x0504       // 1284
@@ -102,12 +108,16 @@ object YcProtocol {
 
     fun makeDeviceInfoPacket(): ByteArray = buildPacket(CMD_GET_DEVICE_INFO, byteArrayOf(0x47, 0x43)) // "GC"
     fun makeNowStepPacket(): ByteArray = buildPacket(CMD_GET_NOW_STEP)
-    fun makeHistoryAllPacket(): ByteArray = buildPacket(CMD_HEALTH_ALL)
-    fun makeHistorySleepPacket(): ByteArray = buildPacket(CMD_HEALTH_SLEEP)
-    fun makeHistoryHeartPacket(): ByteArray = buildPacket(CMD_HEALTH_HEART)
-    fun makeHistorySportPacket(): ByteArray = buildPacket(CMD_HEALTH_SPORT)
-    fun makeHistoryBloodPacket(): ByteArray = buildPacket(CMD_HEALTH_BLOOD)
-    fun makeHistoryBlockAckPacket(ok: Boolean): ByteArray = buildPacket(CMD_HEALTH_BLOCK, byteArrayOf(if (ok) 0 else 4))
+    fun makeCurrentHrPacket(): ByteArray = buildPacket(CMD_GET_CUR_HR, byteArrayOf(0x48, 0x52)) // "HR"
+    fun makeCurrentBpPacket(): ByteArray = buildPacket(CMD_GET_CUR_BP, byteArrayOf(0x42, 0x50)) // "BP"
+    fun makeCurrentTempPacket(): ByteArray = buildPacket(CMD_GET_REAL_TEMP)
+
+    fun makeHistoryAllPacket(): ByteArray = buildPacket(CMD_HEALTH_ALL, byteArrayOf(1))
+    fun makeHistorySleepPacket(): ByteArray = buildPacket(CMD_HEALTH_SLEEP, byteArrayOf(1))
+    fun makeHistoryHeartPacket(): ByteArray = buildPacket(CMD_HEALTH_HEART, byteArrayOf(1))
+    fun makeHistorySportPacket(): ByteArray = buildPacket(CMD_HEALTH_SPORT, byteArrayOf(1))
+    fun makeHistoryBloodPacket(): ByteArray = buildPacket(CMD_HEALTH_BLOOD, byteArrayOf(1))
+    fun makeHistoryBlockAckPacket(code: Int = 1): ByteArray = buildPacket(CMD_HEALTH_BLOCK, byteArrayOf(code.toByte()))
     fun makeFindDevicePacket(on: Boolean = true): ByteArray = buildPacket(CMD_APP_FIND_DEVICE, byteArrayOf(if (on) 1 else 0, 5, 1))
     fun makeHeartMonitorPacket(enable: Boolean, intervalMin: Int): ByteArray =
         buildPacket(CMD_SET_HEART_MONITOR, byteArrayOf(if (enable) 1 else 0, intervalMin.toByte()))
@@ -151,8 +161,32 @@ object YcProtocol {
             byteArrayOf(if (enabled) 1 else 0, startH.toByte(), 0, endH.toByte(), 0)
         )
 
+    fun makeStartHeartPackets(): List<ByteArray> = listOf(
+        buildPacket(CMD_APP_PPG_HZ, byteArrayOf(3, 1)),
+        buildPacket(CMD_APP_HEART_SWITCH, byteArrayOf(2)),
+        buildPacket(CMD_APP_CONTROL_REAL, byteArrayOf(1, 1, 1))
+    )
+
+    fun makeStopHeartPackets(): List<ByteArray> = listOf(
+        buildPacket(CMD_APP_HEART_SWITCH, byteArrayOf(0)),
+        buildPacket(CMD_APP_PPG_HZ, byteArrayOf(0, 0)),
+        buildPacket(CMD_APP_CONTROL_REAL, byteArrayOf(0, 1, 1))
+    )
+
+    fun makeStartBpPackets(): List<ByteArray> = listOf(
+        buildPacket(CMD_APP_BLOOD_SWITCH, byteArrayOf(2)),
+        buildPacket(CMD_APP_CONTROL_REAL, byteArrayOf(1, 3, 1))
+    )
+
+    fun makeStopBpPackets(): List<ByteArray> = listOf(
+        buildPacket(CMD_APP_BLOOD_SWITCH, byteArrayOf(0))
+    )
+
+    fun makeStartTempPacket(): ByteArray = buildPacket(CMD_APP_REAL_TEMP, byteArrayOf(2))
+    fun makeStopTempPacket(): ByteArray = buildPacket(CMD_APP_REAL_TEMP, byteArrayOf(0))
+
     fun makeRealTimeMeasurePacket(start: Boolean, type: Int = 1): ByteArray =
-        buildPacket(CMD_APP_CONTROL_REAL, byteArrayOf(if (start) 1 else 0, type.toByte(), 0))
+        buildPacket(CMD_APP_CONTROL_REAL, byteArrayOf(if (start) 1 else 0, type.toByte(), 1))
 
     fun makeSportModePacket(start: Boolean, sportType: Int = 1): ByteArray =
         buildPacket(CMD_APP_RUN_MODE, byteArrayOf(if (start) 1 else 0, sportType.toByte()))
@@ -199,7 +233,7 @@ object YcProtocol {
             val cvrr = raw[i + 12].toInt() and 0xFF
             val tempInt = raw[i + 13].toInt() and 0xFF
             val tempFrac = raw[i + 14].toInt() and 0xFF
-            val tempC = if (tempInt in 25..45) tempInt + (tempFrac / 10f) else 0f
+            val tempC = if (tempInt in 25..45 && tempFrac in 0..9) tempInt + (tempFrac / 10f) else 0f
             list.add(
                 HealthSample(
                     timestampMs = tsMs,
@@ -257,6 +291,18 @@ object YcProtocol {
         val sessions = mutableListOf<SleepSession>()
         var i = 0
         while (i + 19 < raw.size) {
+            // Seek to 0xAF 0xFA sleep block marker if present
+            if ((raw[i].toInt() and 0xFF) != 0xAF || (raw[i + 1].toInt() and 0xFF) != 0xFA) {
+                var found = false
+                for (j in i until raw.size - 19) {
+                    if ((raw[j].toInt() and 0xFF) == 0xAF && (raw[j + 1].toInt() and 0xFF) == 0xFA) {
+                        i = j
+                        found = true
+                        break
+                    }
+                }
+                if (!found && i > 0) break
+            }
             val blockLen = u16le(raw, i + 2)
             if (blockLen < 20 || i + blockLen > raw.size) break
             val startSec = u32le(raw, i + 4)
