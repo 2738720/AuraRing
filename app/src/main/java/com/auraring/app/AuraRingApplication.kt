@@ -136,7 +136,6 @@ class AuraRingApplication : Application() {
         if (ble.connectionState.value != ConnectionState.READY) return
         val interval = s.autoMonitorIntervalMin
         ble.enqueue(YcProtocol.makeHeartMonitorPacket(true, interval))
-        ble.enqueue(YcProtocol.makeTempMonitorPacket(true, interval))
         ble.enqueue(YcProtocol.makeSpo2MonitorPacket(true, interval))
     }
 
@@ -227,7 +226,7 @@ class AuraRingApplication : Application() {
         if (ble.connectionState.value == ConnectionState.READY) {
             val insideDnd = isInsideDndWindow(settings)
             if (triggerOpticalSensors && !insideDnd) {
-                // Sequential quick measurement: BP/HR -> SpO2 (+poll) -> HRV -> Temp (+poll)
+                // Sequential quick measurement: BP/HR -> SpO2 (+poll) -> HRV
                 ble.startMeasurement(YcProtocol.MEASURE_TYPE_BP)
                 delay(14_000L)
                 ble.stopMeasurement(YcProtocol.MEASURE_TYPE_BP)
@@ -245,17 +244,8 @@ class AuraRingApplication : Application() {
                 ble.startMeasurement(YcProtocol.MEASURE_TYPE_HRV)
                 delay(12_000L)
                 ble.stopMeasurement(YcProtocol.MEASURE_TYPE_HRV)
-                delay(450L)
-
-                ble.startMeasurement(YcProtocol.MEASURE_TYPE_BODY_TEMP)
-                ble.startTempMeasurement()
-                delay(2000L)
+                delay(350L)
                 ble.pollLiveVitals()
-                delay(2000L)
-                ble.pollTemp()
-                delay(1000L)
-                ble.stopMeasurement(YcProtocol.MEASURE_TYPE_BODY_TEMP)
-                ble.stopTempMeasurement()
             }
             ble.syncAllData(force = true)
             delay(3500L)

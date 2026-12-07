@@ -45,6 +45,31 @@ object MetricEvaluators {
         )
     }
 
+    fun restingHeartRate(bpm: Int): MetricGuide {
+        val (label, color, advice) = when {
+            bpm <= 0 -> Triple("No Data", AuraColors.TextMuted, "Wear your ring during rest or overnight to establish your resting heart rate.")
+            bpm < 48 -> Triple("Athletic", AuraColors.Cyan, "Very low resting heart rate—typical of strong aerobic conditioning, or check if you feel lightheaded.")
+            bpm in 48..65 -> Triple("Optimal", AuraColors.Emerald, "Calm, efficient resting cardiovascular load and good overnight recovery.")
+            bpm in 66..78 -> Triple("Normal", AuraColors.Teal, "Within healthy adult baseline. Stress, late meals, or warm rooms can raise it slightly.")
+            else -> Triple("Elevated", AuraColors.Amber, "Higher than typical resting baseline—often linked to stress, dehydration, poor sleep, or illness.")
+        }
+        val pos = ((bpm - 40f) / 60f).coerceIn(0f, 1f)
+        return MetricGuide(
+            title = "Resting Heart Rate",
+            currentValueText = if (bpm > 0) "$bpm bpm" else "--",
+            statusLabel = label,
+            statusColor = color,
+            normalizedPos = pos,
+            healthyStart = 0.13f,
+            healthyEnd = 0.43f,
+            scaleMinLabel = "40",
+            scaleMaxLabel = "100 bpm",
+            whatItIs = "Your lowest sustained heart rate during quiet rest or sleep (lowest 20th percentile of daily readings). One of the clearest daily recovery signals.",
+            whatYourReadingMeans = advice,
+            healthyRange = "Normal adult: 50–80 bpm (Optimal recovery: 48–65 bpm)"
+        )
+    }
+
     fun spo2(spo2: Int): MetricGuide {
         val (label, color, advice) = when {
             spo2 <= 0 -> Triple("No Data", AuraColors.TextMuted, "Sync your ring to read blood oxygen saturation.")

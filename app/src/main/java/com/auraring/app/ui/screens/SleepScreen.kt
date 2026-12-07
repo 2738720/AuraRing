@@ -148,7 +148,6 @@ fun SleepScreen(
             val nightHrvs = overnightSamples.map { it.hrv }.filter { it > 0 }
             val nightSpo2s = overnightSamples.map { it.spo2 }.filter { it in 80..100 }
             val nightResps = overnightSamples.map { it.respiratoryRate }.filter { it in 6..35 }
-            val nightTemps = overnightSamples.map { it.temperatureC }.filter { it in 30f..42f }
 
             item {
                 Surface(
@@ -287,15 +286,8 @@ fun SleepScreen(
                             modifier = Modifier.weight(1f)
                         )
                         OvernightStatTile(
-                            label = "Resp. / Skin Temp",
-                            value = buildString {
-                                append(if (nightResps.isNotEmpty()) "${nightResps.average().roundToInt()} br/m" else "--")
-                                append(" · ")
-                                if (nightTemps.isNotEmpty()) {
-                                    val t = nightTemps.average().toFloat()
-                                    append(if (settings.celsiusTemp) String.format("%.1f°C", t) else String.format("%.1f°F", t * 9f / 5f + 32f))
-                                } else append("--")
-                            },
+                            label = "Respiratory Rate",
+                            value = if (nightResps.isNotEmpty()) "${nightResps.average().roundToInt()} br/m" else "--",
                             modifier = Modifier.weight(1f)
                         )
                     }

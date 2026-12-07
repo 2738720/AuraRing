@@ -20,11 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
@@ -93,7 +93,7 @@ fun TodayScreen(
     val hrGuide = MetricEvaluators.heartRate(heartRate)
     val spo2Guide = MetricEvaluators.spo2(spo2)
     val hrvGuide = MetricEvaluators.hrv(readiness.avgHrv)
-    val tempGuide = MetricEvaluators.skinTemp(readiness.avgTempC, settings.celsiusTemp)
+    val rhrGuide = MetricEvaluators.restingHeartRate(readiness.restingHr)
     val bpGuide = MetricEvaluators.bloodPressure(bp.first, bp.second)
     val respGuide = MetricEvaluators.respiratoryRate(latestResp)
     val vo2Guide = MetricEvaluators.vo2Max(readiness.vo2Max)
@@ -338,13 +338,13 @@ fun TodayScreen(
                         modifier = Modifier.weight(1f)
                     )
                     VitalTile(
-                        title = "Skin Temp",
-                        icon = Icons.Rounded.Thermostat,
+                        title = "Resting HR",
+                        icon = Icons.Rounded.Bedtime,
                         iconTint = AuraColors.Amber,
-                        value = tempGuide.currentValueText,
-                        unit = "",
-                        guide = tempGuide,
-                        onClick = { selectedGuide = tempGuide },
+                        value = if (readiness.restingHr > 0) "${readiness.restingHr}" else "--",
+                        unit = "bpm",
+                        guide = rhrGuide,
+                        onClick = { selectedGuide = rhrGuide },
                         modifier = Modifier.weight(1f)
                     )
                 }

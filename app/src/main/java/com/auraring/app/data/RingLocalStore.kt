@@ -306,7 +306,93 @@ class RingLocalStore(context: Context) : SQLiteOpenHelper(context, "auraring.db"
                 )
             }
         }
-        return list
+        return mergeConsecutiveSleepSessions(list)
+    }
+
+    private fun mergeConsecutiveSleepSessions(
+        sessions: List<SleepSession>,
+        maxGapMs: Long = 3L * 3_600_000L
+    ): List<SleepSession> {
+        if (sessions.size <= 1) return sessions.sortedByDescending { it.startTimeMs }
+        val sorted = sessions.sortedBy { it.startTimeMs }
+        val merged = mutableListOf<SleepSession>()
+        for (cur in sorted) {
+            if (merged.isEmpty()) {
+                merged.add(cur)
+                continue
+            }
+            val prev = merged.last()
+            if (cur.startTimeMs <= prev.endTimeMs + maxGapMs) {
+                val combinedStart = minOf(prev.startTimeMs, cur.startTimeMs)
+                val combinedEnd = maxOf(prev.endTimeMs, cur.endTimeMs)
+
+                val combinedSegments = if (prev.segments.isNotEmpty() || cur.segments.isNotEmpty()) {
+                    val allSegs = ArrayList<SleepSegment>(prev.segments.size + cur.segments.size + 1)
+                    allSegs.addAll(prev.segments)
+                    val gapMs = cur.startTimeMs - prev.endTimeMs
+                    if (gapMs >= 60_000L) {
+                        val hasAwakeGap = prev.segments.any {
+                            it.type == SleepStageType.AWAKE && it.startTimeMs >= prev.endTimeMs - 60_000L
+                        } || cur.segments.any {
+                            it.type == SleepStageType.AWAKE && it.startTimeMs <= cur.startTimeMs + 60_000L
+                        }
+                        if (!hasAwakeGap) {
+                            allSegs.add(
+                                SleepSegment(
+                                    type = SleepStageType.AWAKE,
+                                    startTimeMs = prev.endTimeMs,
+                                    durationSec = (gapMs / 1000L).toInt()
+                                )
+                            )
+                        }
+                    }
+                    allSegs.addAll(cur.segments)
+                    allSegs.sortedBy { it.startTimeMs }
+                        .groupBy { it.startTimeMs }
+                        .map { (_, group) -> group.maxBy { it.durationSec } }
+                } else {
+                    emptyList()
+                }
+
+                val deepMin: Int
+                val lightMin: Int
+                val deepCnt: Int
+                val lightCnt: Int
+                if (prev.segments.isNotEmpty() && cur.segments.isNotEmpty()) {
+                    val deepSegs = combinedSegments.filter { it.type == SleepStageType.DEEP }
+                    val lightSegs = combinedSegments.filter { it.type == SleepStageType.LIGHT }
+                    deepMin = (deepSegs.sumOf { it.durationSec } / 60).takeIf { it > 0 }
+                        ?: (prev.deepMinutes + cur.deepMinutes)
+                    lightMin = (lightSegs.sumOf { it.durationSec } / 60).takeIf { it > 0 }
+                        ?: (prev.lightMinutes + cur.lightMinutes)
+                    deepCnt = deepSegs.size
+                    lightCnt = lightSegs.size
+                } else if (cur.startTimeMs >= prev.endTimeMs) {
+                    deepMin = prev.deepMinutes + cur.deepMinutes
+                    lightMin = prev.lightMinutes + cur.lightMinutes
+                    deepCnt = prev.deepCount + cur.deepCount
+                    lightCnt = prev.lightCount + cur.lightCount
+                } else {
+                    deepMin = maxOf(prev.deepMinutes, cur.deepMinutes)
+                    lightMin = maxOf(prev.lightMinutes, cur.lightMinutes)
+                    deepCnt = maxOf(prev.deepCount, cur.deepCount)
+                    lightCnt = maxOf(prev.lightCount, cur.lightCount)
+                }
+
+                merged[merged.lastIndex] = SleepSession(
+                    startTimeMs = combinedStart,
+                    endTimeMs = combinedEnd,
+                    deepMinutes = deepMin,
+                    lightMinutes = lightMin,
+                    deepCount = deepCnt,
+                    lightCount = lightCnt,
+                    segments = combinedSegments
+                )
+            } else {
+                merged.add(cur)
+            }
+        }
+        return merged.sortedByDescending { it.startTimeMs }
     }
 
     fun exportCsv(): String {

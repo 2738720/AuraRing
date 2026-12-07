@@ -365,7 +365,7 @@ class RingViewModel(application: Application) : AndroidViewModel(application) {
         measureAllJob = viewModelScope.launch {
             try {
                 // Phase 1 (up to 16s): Green LED -> Blood Pressure + Heart Rate
-                var totalRemaining = 48
+                var totalRemaining = 43
                 activePhaseType = YcProtocol.MEASURE_TYPE_BP
                 activePhaseDone = false
                 ble.startMeasurement(YcProtocol.MEASURE_TYPE_BP)
@@ -403,20 +403,8 @@ class RingViewModel(application: Application) : AndroidViewModel(application) {
                     delay(1000L)
                 }
                 if (!activePhaseDone) ble.stopMeasurement(YcProtocol.MEASURE_TYPE_HRV)
-                delay(450L)
-
-                // Phase 4 (5s): Body/Skin Temp (0x032F type 4 & 0x0318) + AllRealData & Temp Poll
-                activePhaseType = YcProtocol.MEASURE_TYPE_BODY_TEMP
-                activePhaseDone = false
-                ble.startMeasurement(YcProtocol.MEASURE_TYPE_BODY_TEMP)
-                ble.startTempMeasurement()
-                for (sec in 5 downTo 1) {
-                    _measureAllSecondsLeft.value = sec
-                    if (sec == 3 || sec == 1) ble.pollLiveVitals()
-                    delay(1000L)
-                }
-                ble.stopMeasurement(YcProtocol.MEASURE_TYPE_BODY_TEMP)
-                ble.stopTempMeasurement()
+                delay(350L)
+                ble.pollLiveVitals()
                 ble.syncAllData(force = true)
             } finally {
                 activePhaseType = -1
