@@ -60,6 +60,7 @@ fun SettingsScreen(
     scannedRings: List<ScannedRing>,
     settings: RingSettings,
     demoMode: Boolean,
+    morningNotifEnabled: Boolean,
     lastRingName: String?,
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
@@ -70,6 +71,8 @@ fun SettingsScreen(
     onFindRing: () -> Unit,
     onUpdateSettings: (RingSettings) -> Unit,
     onToggleDemo: (Boolean) -> Unit,
+    onToggleMorningNotif: (Boolean) -> Unit,
+    onTestNotification: () -> Unit,
     onExportCsv: () -> Unit,
     onBackupJson: () -> Unit,
     onRestoreJson: () -> Unit,
@@ -305,6 +308,15 @@ fun SettingsScreen(
                 Text("Backup, Export & Privacy", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
                 Spacer(Modifier.height(6.dp))
                 SettingSwitchRow("Preview Demo Mode", demoMode, onToggleDemo)
+                SettingSwitchRow("Morning Wake-Up Sleep Summary", morningNotifEnabled, onToggleMorningNotif)
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onTestNotification,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Send Test Wake-Up Notification")
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(

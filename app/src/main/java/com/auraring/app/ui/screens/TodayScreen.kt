@@ -2,6 +2,7 @@ package com.auraring.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bloodtype
-import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Thermostat
@@ -31,6 +33,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,8 +45,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.auraring.app.model.HealthSample
 import com.auraring.app.model.LiveActivity
+import com.auraring.app.model.MetricEvaluators
+import com.auraring.app.model.MetricGuide
 import com.auraring.app.model.ReadinessSummary
 import com.auraring.app.model.RingSettings
+import com.auraring.app.ui.components.MetricDetailDialog
+import com.auraring.app.ui.components.MetricRangeBar
 import com.auraring.app.ui.components.ScoreRingGauge
 import com.auraring.app.ui.components.SparklineChart
 import com.auraring.app.ui.theme.AuraColors
@@ -58,10 +68,22 @@ fun TodayScreen(
     val latest = samples.lastOrNull()
     val hrSeries = samples.map { it.heartRate }.filter { it > 0 }
     val stepProgress = (activity.steps.toFloat() / settings.stepGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
-    val tempValue = if (readiness.avgTempC > 0f) {
-        if (settings.celsiusTemp) String.format("%.1f°C", readiness.avgTempC)
-        else String.format("%.1f°F", readiness.avgTempC * 9f / 5f + 32f)
-    } else "--"
+
+    var selectedGuide by remember { mutableStateOf<MetricGuide?>(null) }
+
+    val hrGuide = MetricEvaluators.heartRate(heartRate)
+    val spo2Guide = MetricEvaluators.spo2(spo2)
+    val hrvGuide = MetricEvaluators.hrv(readiness.avgHrv)
+    val tempGuide = MetricEvaluators.skinTemp(readiness.avgTempC, settings.celsiusTemp)
+    val bpGuide = MetricEvaluators.bloodPressure(bp.first, bp.second)
+    val respGuide = MetricEvaluators.respiratoryRate(latest?.respiratoryRate ?: 0)
+    val vo2Guide = MetricEvaluators.vo2Max(readiness.vo2Max)
+    val stressGuide = MetricEvaluators.stressIndex(readiness.stressScore)
+    val mapGuide = MetricEvaluators.mapPressure(readiness.mapMmHg, readiness.pulsePressure)
+
+    selectedGuide?.let { guide ->
+        MetricDetailDialog(guide = guide, onDismiss = { selectedGuide = null })
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -93,6 +115,12 @@ fun TodayScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = AuraColors.TextSecondary
                         )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Tap any metric card for plain-English guide",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AuraColors.TextMuted
+                        )
                     }
                     ScoreRingGauge(score = readiness.score, label = "Readiness", size = 128.dp)
                 }
@@ -107,7 +135,7 @@ fun TodayScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.DirectionsWalk, null, tint = AuraColors.Emerald, modifier = Modifier.size(20.dp))
+                        Icon(Icons.AutoMirrored.Rounded.DirectionsWalk, null, tint = AuraColors.Emerald, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Daily Activity", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
                     }
@@ -147,16 +175,20 @@ fun TodayScreen(
                         title = "Heart Rate",
                         value = if (heartRate > 0) "$heartRate" else "--",
                         unit = "bpm",
+                        guide = hrGuide,
                         icon = Icons.Rounded.Favorite,
                         accent = AuraColors.Coral,
+                        onClick = { selectedGuide = hrGuide },
                         modifier = Modifier.weight(1f)
                     )
                     VitalTile(
                         title = "Blood Oxygen",
                         value = if (spo2 > 0) "$spo2" else "--",
                         unit = "% SpO2",
+                        guide = spo2Guide,
                         icon = Icons.Rounded.Bloodtype,
                         accent = AuraColors.Cyan,
+                        onClick = { selectedGuide = spo2Guide },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -165,16 +197,20 @@ fun TodayScreen(
                         title = "HRV",
                         value = if (readiness.avgHrv > 0) "${readiness.avgHrv}" else "--",
                         unit = "ms",
+                        guide = hrvGuide,
                         icon = Icons.Rounded.MonitorHeart,
                         accent = AuraColors.Violet,
+                        onClick = { selectedGuide = hrvGuide },
                         modifier = Modifier.weight(1f)
                     )
                     VitalTile(
                         title = "Skin Temp",
-                        value = tempValue,
-                        unit = "baseline",
+                        value = tempGuide.currentValueText,
+                        unit = "",
+                        guide = tempGuide,
                         icon = Icons.Rounded.Thermostat,
                         accent = AuraColors.Amber,
+                        onClick = { selectedGuide = tempGuide },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -183,16 +219,20 @@ fun TodayScreen(
                         title = "Blood Pressure",
                         value = if (bp.first > 0) "${bp.first}/${bp.second}" else "--/--",
                         unit = "mmHg",
+                        guide = bpGuide,
                         icon = Icons.Rounded.MonitorHeart,
                         accent = AuraColors.Teal,
+                        onClick = { selectedGuide = bpGuide },
                         modifier = Modifier.weight(1f)
                     )
                     VitalTile(
                         title = "Resp. Rate",
                         value = if ((latest?.respiratoryRate ?: 0) > 0) "${latest?.respiratoryRate}" else "--",
                         unit = "br/min",
+                        guide = respGuide,
                         icon = Icons.Rounded.Air,
                         accent = AuraColors.Emerald,
+                        onClick = { selectedGuide = respGuide },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -204,43 +244,26 @@ fun TodayScreen(
                 AuraCard {
                     Text("Advanced Biometrics", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
                     Spacer(Modifier.height(10.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("VO2 Max (Est.)", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
-                            Text(
-                                text = if (readiness.vo2Max > 0f) String.format("%.1f mL/kg", readiness.vo2Max) else "--",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = AuraColors.Teal
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Stress Index", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
-                            Text(
-                                text = "${readiness.stressScore}/100 (${readiness.stressLabel})",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = AuraColors.Violet
-                            )
-                        }
-                    }
+                    AdvancedMetricRow(
+                        label = "VO2 Max (Est.)",
+                        value = if (readiness.vo2Max > 0f) String.format("%.1f mL/kg", readiness.vo2Max) else "--",
+                        guide = vo2Guide,
+                        onClick = { selectedGuide = vo2Guide }
+                    )
                     Spacer(Modifier.height(10.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("MAP / Pulse Pressure", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
-                            Text(
-                                text = if (readiness.mapMmHg > 0) "${readiness.mapMmHg} / ${readiness.pulsePressure} mmHg" else "--",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = AuraColors.Cyan
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Sleep Debt", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
-                            Text(
-                                text = if (readiness.sleepDebtMinutes > 0) "${readiness.sleepDebtMinutes} min" else "0 min",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (readiness.sleepDebtMinutes > 45) AuraColors.Amber else AuraColors.Emerald
-                            )
-                        }
-                    }
+                    AdvancedMetricRow(
+                        label = "Autonomic Stress",
+                        value = "${readiness.stressScore}/100",
+                        guide = stressGuide,
+                        onClick = { selectedGuide = stressGuide }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    AdvancedMetricRow(
+                        label = "MAP / Pulse Pressure",
+                        value = if (readiness.mapMmHg > 0) "${readiness.mapMmHg} / ${readiness.pulsePressure} mmHg" else "--",
+                        guide = mapGuide,
+                        onClick = { selectedGuide = mapGuide }
+                    )
                 }
             }
         }
@@ -313,22 +336,84 @@ private fun VitalTile(
     title: String,
     value: String,
     unit: String,
+    guide: MetricGuide,
     icon: ImageVector,
     accent: Color,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    AuraCard(modifier = modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(title, style = MaterialTheme.typography.labelMedium, color = AuraColors.TextSecondary)
+    AuraCard(modifier = modifier.clickable(onClick = onClick)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, tint = accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(title, style = MaterialTheme.typography.labelMedium, color = AuraColors.TextSecondary)
+            }
+            Icon(Icons.Rounded.Info, null, tint = AuraColors.TextMuted, modifier = Modifier.size(14.dp))
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(value, style = MaterialTheme.typography.headlineMedium, color = AuraColors.TextPrimary)
-            Spacer(Modifier.width(5.dp))
-            Text(unit, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted, modifier = Modifier.padding(bottom = 3.dp))
+            if (unit.isNotEmpty()) {
+                Spacer(Modifier.width(4.dp))
+                Text(unit, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted, modifier = Modifier.padding(bottom = 3.dp))
+            }
         }
+        Spacer(Modifier.height(6.dp))
+        MetricRangeBar(guide = guide)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = guide.statusLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = guide.statusColor
+        )
+    }
+}
+
+@Composable
+private fun AdvancedMetricRow(
+    label: String,
+    value: String,
+    guide: MetricGuide,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(AuraColors.SurfaceElevated)
+            .clickable(onClick = onClick)
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
+                Spacer(Modifier.width(5.dp))
+                Icon(Icons.Rounded.Info, null, tint = AuraColors.TextMuted, modifier = Modifier.size(14.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(value, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+                Text(
+                    text = guide.statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = guide.statusColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(guide.statusColor.copy(alpha = 0.16f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        MetricRangeBar(guide = guide)
     }
 }
 

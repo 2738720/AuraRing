@@ -67,6 +67,18 @@ class RingLocalStore(context: Context) : SQLiteOpenHelper(context, "auraring.db"
         prefs.edit().putBoolean("demo_mode", enabled).apply()
     }
 
+    fun isMorningNotifEnabled(): Boolean = prefs.getBoolean("morning_notif", true)
+
+    fun setMorningNotifEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("morning_notif", enabled).apply()
+    }
+
+    fun getLastNotifiedSleepEndMs(): Long = prefs.getLong("last_sleep_notif_end", 0L)
+
+    fun setLastNotifiedSleepEndMs(endMs: Long) {
+        prefs.edit().putLong("last_sleep_notif_end", endMs).apply()
+    }
+
     fun loadSettings(): RingSettings = RingSettings(
         stepGoal = prefs.getInt("step_goal", 8000),
         sleepGoalHours = prefs.getInt("sleep_goal", 8),

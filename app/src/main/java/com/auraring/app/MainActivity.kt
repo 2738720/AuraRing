@@ -106,18 +106,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestBlePermissions() {
-        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(
-                Manifest.permission.BLUETOOTH_SCAN,
-                Manifest.permission.BLUETOOTH_CONNECT
-            )
-        } else {
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.BLUETOOTH,
-                Manifest.permission.BLUETOOTH_ADMIN
-            )
-        }
+        val perms = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_SCAN)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.BLUETOOTH)
+                add(Manifest.permission.BLUETOOTH_ADMIN)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
         permissionLauncher.launch(perms)
     }
 }
@@ -156,6 +157,7 @@ fun AuraRingApp(
     val scannedRings by vm.scannedRings.collectAsState()
     val settings by vm.settings.collectAsState()
     val demoMode by vm.demoMode.collectAsState()
+    val morningNotifEnabled by vm.morningNotifEnabled.collectAsState()
     val isMeasuring by vm.isMeasuring.collectAsState()
     val isWorkoutActive by vm.isWorkoutActive.collectAsState()
     val workoutSeconds by vm.workoutSeconds.collectAsState()
@@ -245,7 +247,7 @@ fun AuraRingApp(
         ) {
             when (selectedTab) {
                 0 -> TodayScreen(readiness, activity, heartRate, spo2, bp, samples, settings)
-                1 -> SleepScreen(sleepSessions)
+                1 -> SleepScreen(sleepSessions, samples, settings)
                 2 -> LiveScreen(
                     connectionState = connectionState,
                     demoMode = demoMode,
@@ -271,6 +273,7 @@ fun AuraRingApp(
                     scannedRings = scannedRings,
                     settings = settings,
                     demoMode = demoMode,
+                    morningNotifEnabled = morningNotifEnabled,
                     lastRingName = vm.getLastRingName(),
                     onStartScan = {
                         onRequestPermissions()
@@ -287,6 +290,14 @@ fun AuraRingApp(
                     onFindRing = { vm.findRing() },
                     onUpdateSettings = { vm.updateSettings(it) },
                     onToggleDemo = { vm.setDemoMode(it) },
+                    onToggleMorningNotif = {
+                        onRequestPermissions()
+                        vm.setMorningNotifEnabled(it)
+                    },
+                    onTestNotification = {
+                        onRequestPermissions()
+                        vm.sendTestSleepNotification()
+                    },
                     onExportCsv = onShareCsv,
                     onBackupJson = onBackupJson,
                     onRestoreJson = onRestoreJson,

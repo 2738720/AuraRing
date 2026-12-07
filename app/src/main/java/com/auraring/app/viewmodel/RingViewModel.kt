@@ -42,6 +42,9 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     private val _demoMode = MutableStateFlow(store.isDemoMode())
     val demoMode: StateFlow<Boolean> = _demoMode.asStateFlow()
 
+    private val _morningNotifEnabled = MutableStateFlow(store.isMorningNotifEnabled())
+    val morningNotifEnabled: StateFlow<Boolean> = _morningNotifEnabled.asStateFlow()
+
     private val _samples = MutableStateFlow(store.loadRecentSamples())
     private val _sleepSessions = MutableStateFlow(store.loadSleepSessions())
     private val _settings = MutableStateFlow(store.loadSettings())
@@ -129,7 +132,13 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             ble.sleepSessions.collect { incoming ->
                 store.upsertSleepSessions(incoming)
-                _sleepSessions.value = store.loadSleepSessions()
+                val updated = store.loadSleepSessions()
+                _sleepSessions.value = updated
+                val newest = updated.firstOrNull()
+                if (newest != null && _morningNotifEnabled.value && newest.endTimeMs > store.getLastNotifiedSleepEndMs()) {
+                    store.setLastNotifiedSleepEndMs(newest.endTimeMs)
+                    notifySleepSession(newest)
+                }
             }
         }
     }
@@ -157,6 +166,28 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     fun setDemoMode(enabled: Boolean) {
         store.setDemoMode(enabled)
         _demoMode.value = enabled
+    }
+
+    fun setMorningNotifEnabled(enabled: Boolean) {
+        store.setMorningNotifEnabled(enabled)
+        _morningNotifEnabled.value = enabled
+    }
+
+    fun sendTestSleepNotification() {
+        val session = displaySleepSessions.value.firstOrNull() ?: generateDemoSleep().first()
+        notifySleepSession(session)
+    }
+
+    private fun notifySleepSession(session: com.auraring.app.model.SleepSession) {
+        val overnight = displaySamples.value.filter { it.timestampMs in session.startTimeMs..session.endTimeMs }
+        val avgHr = overnight.map { it.heartRate }.filter { it in 35..180 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 0
+        val avgHrv = overnight.map { it.hrv }.filter { it > 0 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 0
+        com.auraring.app.notifications.SleepNotificationHelper.showMorningSummary(
+            getApplication(),
+            session,
+            avgHr,
+            avgHrv
+        )
     }
 
     fun toggleMeasure() {
