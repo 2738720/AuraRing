@@ -1,0 +1,419 @@
+package com.auraring.app.viewmodel
+
+import android.app.Application
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.auraring.app.ble.RingBleManager
+import com.auraring.app.ble.YcProtocol
+import com.auraring.app.data.RingLocalStore
+import com.auraring.app.model.ConnectionState
+import com.auraring.app.model.HealthSample
+import com.auraring.app.model.LiveActivity
+import com.auraring.app.model.ReadinessSummary
+import com.auraring.app.model.RingDeviceInfo
+import com.auraring.app.model.RingSettings
+import com.auraring.app.model.ScannedRing
+import com.auraring.app.model.SleepSegment
+import com.auraring.app.model.SleepSession
+import com.auraring.app.model.SleepStageType
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+class RingViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val ble = RingBleManager(app.applicationContext)
+    private val store = RingLocalStore(app.applicationContext)
+
+    val connectionState: StateFlow<ConnectionState> = ble.connectionState
+    val scannedRings: StateFlow<List<ScannedRing>> = ble.scannedRings
+    val statusMessage: StateFlow<String> = ble.statusMessage
+    val connectedName: StateFlow<String?> = ble.connectedName
+
+    private val _demoMode = MutableStateFlow(store.isDemoMode())
+    val demoMode: StateFlow<Boolean> = _demoMode.asStateFlow()
+
+    private val _samples = MutableStateFlow(store.loadRecentSamples())
+    private val _sleepSessions = MutableStateFlow(store.loadSleepSessions())
+    private val _settings = MutableStateFlow(store.loadSettings())
+    val settings: StateFlow<RingSettings> = _settings.asStateFlow()
+
+    val deviceInfo: StateFlow<RingDeviceInfo> = combine(ble.deviceInfo, _demoMode) { real, demo ->
+        if (demo) RingDeviceInfo(deviceId = 4102, firmwareVersion = "2.14", batteryPercent = 84, batteryState = 0)
+        else real
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, RingDeviceInfo())
+
+    val liveActivity: StateFlow<LiveActivity> = combine(ble.liveActivity, _demoMode) { real, demo ->
+        if (demo) LiveActivity(steps = 6842, caloriesKcal = 312, distanceMeters = 5140)
+        else real
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, LiveActivity())
+
+    val liveHeartRate: StateFlow<Int> = combine(ble.liveHeartRate, _demoMode, _samples) { real, demo, hist ->
+        when {
+            real > 0 -> real
+            demo -> 66
+            else -> hist.lastOrNull { it.heartRate > 0 }?.heartRate ?: 0
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    val liveSpo2: StateFlow<Int> = combine(ble.liveSpo2, _demoMode, _samples) { real, demo, hist ->
+        when {
+            real > 0 -> real
+            demo -> 98
+            else -> hist.lastOrNull { it.spo2 > 0 }?.spo2 ?: 0
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    val liveBp: StateFlow<Pair<Int, Int>> = combine(ble.liveBp, _demoMode, _samples) { real, demo, hist ->
+        when {
+            real.first > 0 -> real
+            demo -> 116 to 74
+            else -> hist.lastOrNull { it.systolicBp > 0 }?.let { it.systolicBp to it.diastolicBp } ?: (0 to 0)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)
+
+    val displaySamples: StateFlow<List<HealthSample>> = combine(_samples, _demoMode) { real, demo ->
+        if (demo) generateDemoSamples() else real
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val displaySleepSessions: StateFlow<List<SleepSession>> = combine(_sleepSessions, _demoMode) { real, demo ->
+        if (demo) generateDemoSleep() else real
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val readiness: StateFlow<ReadinessSummary> = combine(displaySamples, displaySleepSessions, _settings) { samples, sleeps, cfg ->
+        computeReadiness(samples, sleeps, cfg)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ReadinessSummary(0, "Sync ring", 0, 0, 0, 0f, insights = emptyList()))
+
+    // Live measurement & workout state
+    private val _isMeasuring = MutableStateFlow(false)
+    val isMeasuring: StateFlow<Boolean> = _isMeasuring.asStateFlow()
+
+    private val _isWorkoutActive = MutableStateFlow(false)
+    val isWorkoutActive: StateFlow<Boolean> = _isWorkoutActive.asStateFlow()
+
+    private val _workoutSeconds = MutableStateFlow(0)
+    val workoutSeconds: StateFlow<Int> = _workoutSeconds.asStateFlow()
+
+    private val _selectedSport = MutableStateFlow("Running")
+    val selectedSport: StateFlow<String> = _selectedSport.asStateFlow()
+
+    // Guided breathing state
+    private val _isBreathingActive = MutableStateFlow(false)
+    val isBreathingActive: StateFlow<Boolean> = _isBreathingActive.asStateFlow()
+
+    private val _breathingPhase = MutableStateFlow("Ready")
+    val breathingPhase: StateFlow<String> = _breathingPhase.asStateFlow()
+
+    private val _breathingCountdown = MutableStateFlow(0)
+    val breathingCountdown: StateFlow<Int> = _breathingCountdown.asStateFlow()
+
+    private var workoutJob: Job? = null
+    private var breathingJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            ble.historySamples.collect { incoming ->
+                store.upsertSamples(incoming)
+                _samples.value = store.loadRecentSamples()
+            }
+        }
+        viewModelScope.launch {
+            ble.sleepSessions.collect { incoming ->
+                store.upsertSleepSessions(incoming)
+                _sleepSessions.value = store.loadSleepSessions()
+            }
+        }
+    }
+
+    fun startScan() = ble.startScan()
+    fun stopScan() = ble.stopScan()
+
+    fun connect(ring: ScannedRing) {
+        store.saveLastRing(ring.address, ring.name)
+        ble.connect(ring.address, ring.name)
+    }
+
+    fun reconnectLast(): Boolean {
+        val last = store.getLastRing() ?: return false
+        ble.connect(last.first, last.second)
+        return true
+    }
+
+    fun getLastRingName(): String? = store.getLastRing()?.second
+
+    fun disconnect() = ble.disconnect()
+    fun syncNow() = ble.syncAllData()
+    fun findRing() = ble.findRing()
+
+    fun setDemoMode(enabled: Boolean) {
+        store.setDemoMode(enabled)
+        _demoMode.value = enabled
+    }
+
+    fun toggleMeasure() {
+        val next = !_isMeasuring.value
+        _isMeasuring.value = next
+        ble.toggleRealTimeHeart(next)
+    }
+
+    fun selectSport(name: String) {
+        _selectedSport.value = name
+    }
+
+    fun toggleWorkout() {
+        val next = !_isWorkoutActive.value
+        _isWorkoutActive.value = next
+        val sportCode = when (_selectedSport.value) {
+            "Running" -> 1
+            "Walking" -> 2
+            "Cycling" -> 3
+            else -> 4
+        }
+        ble.toggleSportMode(next, sportCode)
+        workoutJob?.cancel()
+        if (next) {
+            _workoutSeconds.value = 0
+            workoutJob = viewModelScope.launch {
+                while (true) {
+                    delay(1000L)
+                    _workoutSeconds.value += 1
+                }
+            }
+        }
+    }
+
+    fun toggleBreathing() {
+        val next = !_isBreathingActive.value
+        _isBreathingActive.value = next
+        breathingJob?.cancel()
+        if (!next) {
+            _breathingPhase.value = "Ready"
+            _breathingCountdown.value = 0
+            return
+        }
+        breathingJob = viewModelScope.launch {
+            val phases = listOf("Inhale" to 4, "Hold" to 7, "Exhale" to 8)
+            while (true) {
+                for ((label, sec) in phases) {
+                    _breathingPhase.value = label
+                    for (t in sec downTo 1) {
+                        _breathingCountdown.value = t
+                        delay(1000L)
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateSettings(newSettings: RingSettings) {
+        _settings.value = newSettings
+        store.saveSettings(newSettings)
+        if (connectionState.value == ConnectionState.READY) {
+            ble.enqueue(YcProtocol.makeGoalPacket(newSettings.stepGoal, newSettings.sleepGoalHours, newSettings.calorieGoal))
+            ble.enqueue(YcProtocol.makeHeartMonitorPacket(true, newSettings.autoMonitorIntervalMin))
+            ble.enqueue(YcProtocol.makeHandWearPacket(newSettings.leftHand))
+            ble.enqueue(YcProtocol.makeUnitPacket(newSettings.metricUnits, newSettings.celsiusTemp))
+            ble.enqueue(YcProtocol.makeNotDisturbPacket(newSettings.dndEnabled, newSettings.dndStartHour, newSettings.dndEndHour))
+            ble.enqueue(YcProtocol.makeUserInfoPacket(newSettings.heightCm, newSettings.weightKg, newSettings.isMale, newSettings.age))
+        }
+    }
+
+    fun buildShareCsvIntent(): Intent {
+        val csv = store.exportCsv()
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_SUBJECT, "AuraRing Health Export")
+            putExtra(Intent.EXTRA_TEXT, csv)
+        }
+    }
+
+    fun buildBackupJsonIntent(): Intent {
+        val json = store.exportJsonBackup()
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_SUBJECT, "AuraRing Full Backup")
+            putExtra(Intent.EXTRA_TEXT, json)
+        }
+    }
+
+    fun restoreBackupJson(json: String): Boolean {
+        val ok = store.importJsonBackup(json)
+        if (ok) {
+            _settings.value = store.loadSettings()
+            _samples.value = store.loadRecentSamples()
+            _sleepSessions.value = store.loadSleepSessions()
+        }
+        return ok
+    }
+
+    fun clearLocalData() {
+        store.clearAllHealthData()
+        _samples.value = emptyList()
+        _sleepSessions.value = emptyList()
+    }
+
+    private fun computeReadiness(
+        samples: List<HealthSample>,
+        sleeps: List<SleepSession>,
+        cfg: RingSettings
+    ): ReadinessSummary {
+        if (samples.isEmpty() && sleeps.isEmpty()) {
+            return ReadinessSummary(
+                score = 0,
+                label = "No Data",
+                restingHr = 0,
+                avgHrv = 0,
+                avgSpo2 = 0,
+                avgTempC = 0f,
+                insights = listOf("Connect your ring or enable Demo Mode in the Ring tab to view insights.")
+            )
+        }
+        val hrs = samples.map { it.heartRate }.filter { it in 35..180 }
+        // Use lowest 20th percentile as resting HR proxy for higher accuracy
+        val sortedHrs = hrs.sorted()
+        val restingHr = if (sortedHrs.isNotEmpty()) {
+            sortedHrs.take((sortedHrs.size / 5).coerceAtLeast(1)).average().roundToInt()
+        } else 62
+
+        val avgHrv = samples.map { it.hrv }.filter { it > 0 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 48
+        val avgSpo2 = samples.map { it.spo2 }.filter { it in 80..100 }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 98
+        val temps = samples.map { it.temperatureC }.filter { it in 30f..42f }
+        val avgTemp = temps.average().takeIf { !it.isNaN() }?.toFloat() ?: 36.4f
+        val latestTemp = temps.lastOrNull() ?: avgTemp
+        val tempDelta = latestTemp - avgTemp
+
+        // Uth-Sorensen-Overgaard-Pedersen VO2 Max estimate: 15.3 * (HRmax / HRrest), Tanaka HRmax = 208 - 0.7 * age
+        val hrMax = 208f - (0.7f * cfg.age.coerceIn(15, 90))
+        val vo2Max = if (restingHr > 35) (15.3f * (hrMax / restingHr)).coerceIn(20f, 85f) else 0f
+
+        // Mean Arterial Pressure & Pulse Pressure from latest valid BP
+        val lastBp = samples.lastOrNull { it.systolicBp in 70..220 && it.diastolicBp in 40..140 }
+        val mapMmHg = if (lastBp != null) {
+            lastBp.diastolicBp + ((lastBp.systolicBp - lastBp.diastolicBp) / 3f).roundToInt()
+        } else 0
+        val pulsePressure = if (lastBp != null) (lastBp.systolicBp - lastBp.diastolicBp) else 0
+
+        // Autonomic Stress Index (0-100, lower is calmer) from HRV & HR elevation
+        val latestHr = hrs.lastOrNull() ?: restingHr
+        val hrElevation = (latestHr - restingHr).coerceAtLeast(0)
+        val stressScore = (100f - (avgHrv * 1.15f) + (hrElevation * 0.7f)).roundToInt().coerceIn(5, 98)
+        val stressLabel = when {
+            stressScore < 30 -> "Calm"
+            stressScore < 55 -> "Balanced"
+            stressScore < 75 -> "Moderate"
+            else -> "High"
+        }
+
+        val lastSleep = sleeps.firstOrNull()
+        val sleepGoalMin = cfg.sleepGoalHours * 60
+        val sleepDebtMin = if (lastSleep != null) (sleepGoalMin - lastSleep.totalMinutes).coerceAtLeast(0) else 0
+
+        val sleepScore = lastSleep?.sleepScore ?: 78
+        val hrvBonus = ((avgHrv - 30) * 0.5f).coerceIn(0f, 20f)
+        val spo2Bonus = if (avgSpo2 >= 96) 15f else 8f
+        val hrBonus = if (restingHr in 45..70) 15f else 8f
+        val score = ((sleepScore * 0.5f) + hrvBonus + spo2Bonus + hrBonus).roundToInt().coerceIn(0, 100)
+
+        val label = when {
+            score >= 85 -> "Optimal"
+            score >= 70 -> "Good"
+            score >= 55 -> "Fair"
+            else -> "Rest"
+        }
+
+        val insights = mutableListOf<String>()
+        if (lastSleep != null) {
+            val hrsSlept = lastSleep.totalMinutes / 60f
+            insights.add(String.format("Slept %.1fh (%d min deep, %d%% efficiency).", hrsSlept, lastSleep.deepMinutes, lastSleep.efficiencyPercent))
+        }
+        if (vo2Max > 0f) {
+            insights.add(String.format("Estimated VO2 Max is %.1f mL/kg/min based on your %d bpm resting HR.", vo2Max, restingHr))
+        }
+        if (avgHrv >= 50) {
+            insights.add("HRV is strong at $avgHrv ms — autonomic stress is $stressLabel ($stressScore/100).")
+        } else if (avgHrv > 0) {
+            insights.add("HRV is $avgHrv ms ($stressLabel stress) — guided breathing can help boost recovery.")
+        }
+        if (sleepDebtMin > 30) {
+            insights.add("Sleep debt of ${sleepDebtMin}m vs your ${cfg.sleepGoalHours}h target.")
+        }
+        return ReadinessSummary(
+            score = score,
+            label = label,
+            restingHr = restingHr,
+            avgHrv = avgHrv,
+            avgSpo2 = avgSpo2,
+            avgTempC = avgTemp,
+            vo2Max = vo2Max,
+            mapMmHg = mapMmHg,
+            pulsePressure = pulsePressure,
+            stressScore = stressScore,
+            stressLabel = stressLabel,
+            sleepDebtMinutes = sleepDebtMin,
+            tempDeltaC = tempDelta,
+            insights = insights
+        )
+    }
+
+    private fun generateDemoSamples(): List<HealthSample> {
+        val now = System.currentTimeMillis()
+        val rng = Random(42)
+        return (0 until 24).map { idx ->
+            val ts = now - ((23 - idx) * 3600_000L)
+            HealthSample(
+                timestampMs = ts,
+                steps = if (idx in 7..21) rng.nextInt(150, 750) else 0,
+                heartRate = if (idx in 0..6) rng.nextInt(54, 63) else rng.nextInt(64, 96),
+                spo2 = rng.nextInt(96, 100),
+                systolicBp = rng.nextInt(112, 124),
+                diastolicBp = rng.nextInt(70, 80),
+                respiratoryRate = rng.nextInt(14, 18),
+                hrv = rng.nextInt(42, 68),
+                cvrr = rng.nextInt(4, 9),
+                temperatureC = 36.2f + rng.nextInt(0, 6) * 0.1f
+            )
+        }
+    }
+
+    private fun generateDemoSleep(): List<SleepSession> {
+        val now = System.currentTimeMillis()
+        val start = now - (9 * 3600_000L)
+        val segments = listOf(
+            SleepSegment(SleepStageType.LIGHT, start, 2100),
+            SleepSegment(SleepStageType.DEEP, start + 2100_000L, 3300),
+            SleepSegment(SleepStageType.LIGHT, start + 5400_000L, 2700),
+            SleepSegment(SleepStageType.REM, start + 8100_000L, 1800),
+            SleepSegment(SleepStageType.DEEP, start + 9900_000L, 3000),
+            SleepSegment(SleepStageType.LIGHT, start + 12900_000L, 4200),
+            SleepSegment(SleepStageType.REM, start + 17100_000L, 2400),
+            SleepSegment(SleepStageType.AWAKE, start + 19500_000L, 600),
+            SleepSegment(SleepStageType.LIGHT, start + 20100_000L, 3900)
+        )
+        val end = start + 24000_000L
+        return listOf(
+            SleepSession(
+                startTimeMs = start,
+                endTimeMs = end,
+                deepMinutes = 105,
+                lightMinutes = 215,
+                deepCount = 2,
+                lightCount = 4,
+                segments = segments
+            )
+        )
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        ble.disconnect()
+    }
+}

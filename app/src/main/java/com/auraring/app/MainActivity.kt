@@ -1,0 +1,298 @@
+package com.auraring.app
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import com.auraring.app.model.ConnectionState
+import com.auraring.app.ui.screens.LiveScreen
+import com.auraring.app.ui.screens.SettingsScreen
+import com.auraring.app.ui.screens.SleepScreen
+import com.auraring.app.ui.screens.TodayScreen
+import com.auraring.app.ui.theme.AuraColors
+import com.auraring.app.ui.theme.AuraRingTheme
+import com.auraring.app.viewmodel.RingViewModel
+
+class MainActivity : ComponentActivity() {
+
+    private val vm: RingViewModel by viewModels()
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> }
+
+    private val restoreLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            val ok = json != null && vm.restoreBackupJson(json)
+            android.widget.Toast.makeText(
+                this,
+                if (ok) "Backup restored!" else "Invalid backup file",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestBlePermissions()
+        setContent {
+            AuraRingTheme {
+                AuraRingApp(
+                    vm = vm,
+                    onRequestPermissions = { requestBlePermissions() },
+                    onShareCsv = {
+                        val intent = vm.buildShareCsvIntent()
+                        startActivity(Intent.createChooser(intent, "Export Health Data"))
+                    },
+                    onBackupJson = {
+                        val intent = vm.buildBackupJsonIntent()
+                        startActivity(Intent.createChooser(intent, "Save AuraRing Backup"))
+                    },
+                    onRestoreJson = {
+                        restoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    onClearData = {
+                        vm.clearLocalData()
+                        android.widget.Toast.makeText(this, "Local data cleared", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        }
+    }
+
+    private fun requestBlePermissions() {
+        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_CONNECT
+            )
+        } else {
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.BLUETOOTH,
+                Manifest.permission.BLUETOOTH_ADMIN
+            )
+        }
+        permissionLauncher.launch(perms)
+    }
+}
+
+private data class NavTab(val label: String, val icon: ImageVector)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AuraRingApp(
+    vm: RingViewModel,
+    onRequestPermissions: () -> Unit,
+    onShareCsv: () -> Unit,
+    onBackupJson: () -> Unit,
+    onRestoreJson: () -> Unit,
+    onClearData: () -> Unit
+) {
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val tabs = listOf(
+        NavTab("Today", Icons.Rounded.Dashboard),
+        NavTab("Sleep", Icons.Rounded.Bedtime),
+        NavTab("Live", Icons.Rounded.Favorite),
+        NavTab("Ring", Icons.Rounded.Bluetooth)
+    )
+
+    val connectionState by vm.connectionState.collectAsState()
+    val connectedName by vm.connectedName.collectAsState()
+    val statusMessage by vm.statusMessage.collectAsState()
+    val deviceInfo by vm.deviceInfo.collectAsState()
+    val activity by vm.liveActivity.collectAsState()
+    val heartRate by vm.liveHeartRate.collectAsState()
+    val spo2 by vm.liveSpo2.collectAsState()
+    val bp by vm.liveBp.collectAsState()
+    val samples by vm.displaySamples.collectAsState()
+    val sleepSessions by vm.displaySleepSessions.collectAsState()
+    val readiness by vm.readiness.collectAsState()
+    val scannedRings by vm.scannedRings.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val demoMode by vm.demoMode.collectAsState()
+    val isMeasuring by vm.isMeasuring.collectAsState()
+    val isWorkoutActive by vm.isWorkoutActive.collectAsState()
+    val workoutSeconds by vm.workoutSeconds.collectAsState()
+    val selectedSport by vm.selectedSport.collectAsState()
+    val isBreathingActive by vm.isBreathingActive.collectAsState()
+    val breathingPhase by vm.breathingPhase.collectAsState()
+    val breathingCountdown by vm.breathingCountdown.collectAsState()
+
+    Scaffold(
+        containerColor = AuraColors.Background,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = AuraColors.Background),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("AuraRing", style = MaterialTheme.typography.titleLarge, color = AuraColors.TextPrimary)
+                        if (demoMode && connectionState != ConnectionState.READY) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "DEMO",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AuraColors.Amber,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(AuraColors.Amber.copy(alpha = 0.16f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .padding(end = 14.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(AuraColors.SurfaceElevated)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when (connectionState) {
+                                        ConnectionState.READY -> AuraColors.Emerald
+                                        ConnectionState.SCANNING, ConnectionState.CONNECTING, ConnectionState.DISCOVERING_SERVICES -> AuraColors.Amber
+                                        ConnectionState.DISCONNECTED -> AuraColors.TextMuted
+                                    }
+                                )
+                        )
+                        if (connectionState == ConnectionState.READY || demoMode) {
+                            Icon(Icons.Rounded.BatteryChargingFull, null, tint = AuraColors.Teal, modifier = Modifier.size(16.dp))
+                            Text("${deviceInfo.batteryPercent}%", style = MaterialTheme.typography.labelMedium, color = AuraColors.TextPrimary)
+                        } else {
+                            Text("Offline", style = MaterialTheme.typography.labelMedium, color = AuraColors.TextSecondary)
+                        }
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = AuraColors.Surface) {
+                tabs.forEachIndexed { idx, tab ->
+                    NavigationBarItem(
+                        selected = selectedTab == idx,
+                        onClick = { selectedTab = idx },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = AuraColors.Teal,
+                            selectedTextColor = AuraColors.Teal,
+                            indicatorColor = AuraColors.Teal.copy(alpha = 0.14f),
+                            unselectedIconColor = AuraColors.TextMuted,
+                            unselectedTextColor = AuraColors.TextMuted
+                        )
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            when (selectedTab) {
+                0 -> TodayScreen(readiness, activity, heartRate, spo2, bp, samples, settings)
+                1 -> SleepScreen(sleepSessions)
+                2 -> LiveScreen(
+                    connectionState = connectionState,
+                    demoMode = demoMode,
+                    heartRate = heartRate,
+                    spo2 = spo2,
+                    isMeasuring = isMeasuring,
+                    isWorkoutActive = isWorkoutActive,
+                    workoutSeconds = workoutSeconds,
+                    selectedSport = selectedSport,
+                    isBreathingActive = isBreathingActive,
+                    breathingPhase = breathingPhase,
+                    breathingCountdown = breathingCountdown,
+                    onToggleMeasure = { vm.toggleMeasure() },
+                    onSelectSport = { vm.selectSport(it) },
+                    onToggleWorkout = { vm.toggleWorkout() },
+                    onToggleBreathing = { vm.toggleBreathing() }
+                )
+                3 -> SettingsScreen(
+                    connectionState = connectionState,
+                    connectedName = connectedName,
+                    statusMessage = statusMessage,
+                    deviceInfo = deviceInfo,
+                    scannedRings = scannedRings,
+                    settings = settings,
+                    demoMode = demoMode,
+                    lastRingName = vm.getLastRingName(),
+                    onStartScan = {
+                        onRequestPermissions()
+                        vm.startScan()
+                    },
+                    onStopScan = { vm.stopScan() },
+                    onConnect = { vm.connect(it) },
+                    onReconnectLast = {
+                        onRequestPermissions()
+                        vm.reconnectLast()
+                    },
+                    onDisconnect = { vm.disconnect() },
+                    onSyncNow = { vm.syncNow() },
+                    onFindRing = { vm.findRing() },
+                    onUpdateSettings = { vm.updateSettings(it) },
+                    onToggleDemo = { vm.setDemoMode(it) },
+                    onExportCsv = onShareCsv,
+                    onBackupJson = onBackupJson,
+                    onRestoreJson = onRestoreJson,
+                    onClearData = onClearData
+                )
+            }
+        }
+    }
+}
