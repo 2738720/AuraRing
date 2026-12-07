@@ -29,30 +29,26 @@ class HealthRationaleActivity : ComponentActivity() {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(AuraColors.Background)
+                        .background(MaterialTheme.colorScheme.background)
                         .padding(24.dp),
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = "AuraRing & Health Connect",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = AuraColors.TextPrimary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = "AuraRing writes your ring's sleep sessions (with Deep, Light, REM, and Awake stages), steps, distance, calories, heart rate, HRV, SpO2, blood pressure, respiratory rate, and finger temperature directly to Health Connect on your device.\n\nAuraRing does not have internet permission and never uploads your health data to external servers.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = AuraColors.TextSecondary
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(20.dp))
                     Button(
                         onClick = { finish() },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AuraColors.Teal,
-                            contentColor = AuraColors.Background
-                        )
+                        shape = RoundedCornerShape(24.dp)
                     ) {
                         Text("Close")
                     }

@@ -9,7 +9,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,18 +17,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -43,7 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +57,9 @@ import com.auraring.app.model.MetricGuide
 import com.auraring.app.model.SleepSegment
 import com.auraring.app.model.SleepStageType
 import com.auraring.app.ui.theme.AuraColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -58,22 +67,23 @@ import kotlin.math.sin
 fun ScoreRingGauge(
     score: Int,
     label: String,
-    accentStart: Color = AuraColors.Teal,
-    accentEnd: Color = AuraColors.Cyan,
-    size: Dp = 156.dp
+    accentStart: Color = MaterialTheme.colorScheme.primary,
+    accentEnd: Color = MaterialTheme.colorScheme.tertiary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+    size: Dp = 128.dp
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = (score.coerceIn(0, 100) / 100f),
-        animationSpec = tween(durationMillis = 900),
+        animationSpec = tween(durationMillis = 850),
         label = "scoreProgress"
     )
     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokeWidth = 14.dp.toPx()
+            val strokeWidth = 12.dp.toPx()
             val inset = strokeWidth / 2f
             val arcSize = Size(this.size.width - strokeWidth, this.size.height - strokeWidth)
             drawArc(
-                color = AuraColors.SurfaceBorder,
+                color = trackColor,
                 startAngle = 135f,
                 sweepAngle = 270f,
                 useCenter = false,
@@ -96,13 +106,13 @@ fun ScoreRingGauge(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = if (score > 0) "$score" else "--",
-                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp),
-                color = AuraColors.TextPrimary
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp),
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = accentStart
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -114,42 +124,53 @@ fun SparklineChart(
     lineColor: Color = AuraColors.Coral,
     modifier: Modifier = Modifier
         .fillMaxWidth()
-        .height(110.dp)
+        .height(116.dp)
 ) {
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     Canvas(modifier = modifier) {
         if (values.size < 2) return@Canvas
         val minVal = (values.minOrNull() ?: 40).toFloat() - 5f
         val maxVal = ((values.maxOrNull() ?: 120).toFloat() + 5f).coerceAtLeast(minVal + 10f)
         val stepX = size.width / (values.size - 1).coerceAtLeast(1)
 
-        val linePath = Path()
-        val fillPath = Path()
-        values.forEachIndexed { idx, v ->
+        // Subtle M3 horizontal guide lines
+        for (i in 1..2) {
+            val y = size.height * (i / 3f)
+            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+        }
+
+        val points = values.mapIndexed { idx, v ->
             val x = idx * stepX
             val norm = (v - minVal) / (maxVal - minVal)
-            val y = size.height - (norm * size.height * 0.85f) - (size.height * 0.08f)
-            if (idx == 0) {
-                linePath.moveTo(x, y)
-                fillPath.moveTo(x, size.height)
-                fillPath.lineTo(x, y)
-            } else {
-                linePath.lineTo(x, y)
-                fillPath.lineTo(x, y)
-            }
+            val y = size.height - (norm * size.height * 0.82f) - (size.height * 0.09f)
+            Offset(x, y)
         }
-        fillPath.lineTo(size.width, size.height)
+
+        val linePath = Path().apply { moveTo(points.first().x, points.first().y) }
+        val fillPath = Path().apply {
+            moveTo(points.first().x, size.height)
+            lineTo(points.first().x, points.first().y)
+        }
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val cur = points[i]
+            val midX = (prev.x + cur.x) / 2f
+            linePath.cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+            fillPath.cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+        }
+        fillPath.lineTo(points.last().x, size.height)
         fillPath.close()
 
         drawPath(
             path = fillPath,
             brush = Brush.verticalGradient(
-                colors = listOf(lineColor.copy(alpha = 0.32f), Color.Transparent)
+                colors = listOf(lineColor.copy(alpha = 0.28f), Color.Transparent)
             )
         )
         drawPath(
             path = linePath,
             color = lineColor,
-            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+            style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round)
         )
     }
 }
@@ -159,13 +180,23 @@ fun SleepHypnogram(
     segments: List<SleepSegment>,
     modifier: Modifier = Modifier
         .fillMaxWidth()
-        .height(110.dp)
+        .height(112.dp)
 ) {
+    val rowBg = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f)
     Canvas(modifier = modifier) {
         if (segments.isEmpty()) return@Canvas
         val totalSec = segments.sumOf { it.durationSec.coerceAtLeast(60) }.toFloat().coerceAtLeast(1f)
         var xCursor = 0f
         val rowHeight = size.height / 4f
+
+        for (r in 0..3) {
+            drawRoundRect(
+                color = rowBg,
+                topLeft = Offset(0f, r * rowHeight + 4.dp.toPx()),
+                size = Size(size.width, rowHeight - 8.dp.toPx()),
+                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+            )
+        }
 
         for (seg in segments) {
             val w = (seg.durationSec.coerceAtLeast(60) / totalSec) * size.width
@@ -178,8 +209,8 @@ fun SleepHypnogram(
             drawRoundRect(
                 color = color,
                 topLeft = Offset(xCursor, rowIndex * rowHeight + 4.dp.toPx()),
-                size = Size((w - 2f).coerceAtLeast(3f), rowHeight - 8.dp.toPx()),
-                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                size = Size((w - 2f).coerceAtLeast(3.5f), rowHeight - 8.dp.toPx()),
+                cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx())
             )
             xCursor += w
         }
@@ -192,7 +223,7 @@ fun LivePulseWave(
     color: Color = AuraColors.Coral,
     modifier: Modifier = Modifier
         .fillMaxWidth()
-        .height(84.dp)
+        .height(92.dp)
 ) {
     val transition = rememberInfiniteTransition(label = "pulseWave")
     val phase by transition.animateFloat(
@@ -204,6 +235,7 @@ fun LivePulseWave(
         ),
         label = "phase"
     )
+    val idleColor = MaterialTheme.colorScheme.outlineVariant
 
     Canvas(modifier = modifier) {
         val midY = size.height / 2f
@@ -215,7 +247,7 @@ fun LivePulseWave(
             val amp = if (active) {
                 val beat = sin(t.toDouble()).toFloat()
                 val harmonic = sin((t * 2.5f).toDouble()).toFloat() * 0.45f
-                (beat + harmonic) * (size.height * 0.28f)
+                (beat + harmonic) * (size.height * 0.30f)
             } else {
                 0f
             }
@@ -224,7 +256,7 @@ fun LivePulseWave(
         }
         drawPath(
             path = path,
-            color = if (active) color else AuraColors.SurfaceBorder,
+            color = if (active) color else idleColor,
             style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
         )
     }
@@ -236,6 +268,8 @@ fun MetricRangeBar(
     showLabels: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth()
 ) {
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val markerRingColor = MaterialTheme.colorScheme.surface
     Column(modifier = modifier) {
         Canvas(
             modifier = Modifier
@@ -246,30 +280,27 @@ fun MetricRangeBar(
             val topY = (size.height - trackHeight) / 2f
             val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
-            // Base track
             drawRoundRect(
-                color = AuraColors.SurfaceBorder,
+                color = trackColor,
                 topLeft = Offset(0f, topY),
                 size = Size(size.width, trackHeight),
                 cornerRadius = corner
             )
 
-            // Healthy target zone
             val zoneX = (guide.healthyStart.coerceIn(0f, 1f)) * size.width
             val zoneW = ((guide.healthyEnd - guide.healthyStart).coerceIn(0.05f, 1f)) * size.width
             drawRoundRect(
-                color = AuraColors.Emerald.copy(alpha = 0.38f),
+                color = AuraColors.Emerald.copy(alpha = 0.40f),
                 topLeft = Offset(zoneX, topY),
                 size = Size(zoneW, trackHeight),
                 cornerRadius = corner
             )
 
-            // Current reading marker
             if (guide.currentValueText != "--" && guide.currentValueText != "--/--") {
                 val markerX = (guide.normalizedPos.coerceIn(0.02f, 0.98f)) * size.width
                 val centerY = size.height / 2f
                 drawCircle(
-                    color = AuraColors.Background,
+                    color = markerRingColor,
                     radius = 6.5.dp.toPx(),
                     center = Offset(markerX, centerY)
                 )
@@ -282,81 +313,98 @@ fun MetricRangeBar(
         }
         if (showLabels) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(guide.scaleMinLabel, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
-                Text("Healthy zone", style = MaterialTheme.typography.labelSmall, color = AuraColors.Emerald.copy(alpha = 0.8f))
-                Text(guide.scaleMaxLabel, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
+                Text(guide.scaleMinLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Healthy zone", style = MaterialTheme.typography.labelSmall, color = AuraColors.Emerald)
+                Text(guide.scaleMaxLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MetricDetailDialog(
     guide: MetricGuide,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val badgeColor = if (guide.statusLabel == "No Data") MaterialTheme.colorScheme.onSurfaceVariant else guide.statusColor
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = AuraColors.SurfaceElevated,
-        title = {
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(guide.title, style = MaterialTheme.typography.titleLarge, color = AuraColors.TextPrimary)
-                Text(
-                    text = guide.statusLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = guide.statusColor,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(guide.statusColor.copy(alpha = 0.16f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = guide.currentValueText,
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = AuraColors.TextPrimary
-                )
-                MetricRangeBar(guide = guide, showLabels = true)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(AuraColors.Surface)
-                        .border(1.dp, AuraColors.SurfaceBorder, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Text(guide.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                Surface(
+                    shape = CircleShape,
+                    color = badgeColor.copy(alpha = 0.14f)
                 ) {
-                    Text("What it is", style = MaterialTheme.typography.labelMedium, color = AuraColors.Teal)
-                    Text(guide.whatItIs, style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(AuraColors.Surface)
-                        .border(1.dp, AuraColors.SurfaceBorder, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("Your Reading", style = MaterialTheme.typography.labelMedium, color = guide.statusColor)
-                    Text(guide.whatYourReadingMeans, style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextPrimary)
-                    Text(guide.healthyRange, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
+                    Text(
+                        text = guide.statusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Got it", color = AuraColors.Teal)
+
+            Text(
+                text = guide.currentValueText,
+                style = MaterialTheme.typography.displaySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            MetricRangeBar(guide = guide, showLabels = true)
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("What it is", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(guide.whatItIs, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Your Reading", style = MaterialTheme.typography.labelMedium, color = badgeColor)
+                    Text(guide.whatYourReadingMeans, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Text(guide.healthyRange, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = CircleShape
+            ) {
+                Text("Got it")
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -368,31 +416,48 @@ fun DateNavigatorBar(
     onJumpToday: () -> Unit
 ) {
     val label = if (isToday) {
-        "Today, " + java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(selectedDateMs))
+        "Today · " + SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(selectedDateMs))
     } else {
-        java.text.SimpleDateFormat("EEE, MMM d", java.util.Locale.getDefault()).format(java.util.Date(selectedDateMs))
+        SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(selectedDateMs))
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(AuraColors.Surface)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        IconButton(onClick = onPrevDay) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous day", tint = AuraColors.TextPrimary)
-        }
-        TextButton(onClick = onJumpToday) {
-            Text(label, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
-        }
-        IconButton(onClick = onNextDay, enabled = !isToday) {
-            Icon(
-                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = "Next day",
-                tint = if (isToday) AuraColors.TextMuted else AuraColors.TextPrimary
-            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalIconButton(
+                onClick = onPrevDay,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous day")
+            }
+            TextButton(onClick = onJumpToday) {
+                Icon(
+                    Icons.Rounded.CalendarToday,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.size(6.dp))
+                Text(label, style = MaterialTheme.typography.titleMedium)
+            }
+            FilledTonalIconButton(
+                onClick = onNextDay,
+                enabled = !isToday,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next day")
+            }
         }
     }
 }

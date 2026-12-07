@@ -21,8 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,8 +76,8 @@ fun SleepScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(AuraColors.Background),
-        contentPadding = PaddingValues(16.dp),
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -90,21 +92,38 @@ fun SleepScreen(
 
         if (latest == null) {
             item {
-                AuraCard {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 24.dp),
+                            .padding(horizontal = 24.dp, vertical = 40.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(Icons.Rounded.Bedtime, null, tint = AuraColors.Violet, modifier = Modifier.size(44.dp))
-                        Spacer(Modifier.height(10.dp))
-                        Text("No Sleep Data Yet", style = MaterialTheme.typography.titleLarge, color = AuraColors.TextPrimary)
-                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.tertiaryContainer)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Bedtime,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text("No Sleep Data Yet", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             "Wear your ring overnight and sync, or enable Demo Mode in the Ring tab.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = AuraColors.TextSecondary
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -124,7 +143,6 @@ fun SleepScreen(
             val deepGuide = MetricEvaluators.deepSleepPct(deepPct, latest.deepMinutes)
             val wasoGuide = MetricEvaluators.waso(wasoMinutes)
 
-            // Match HealthSamples strictly inside the sleep window
             val overnightSamples = samples.filter { it.timestampMs in latest.startTimeMs..latest.endTimeMs }
             val nightHrs = overnightSamples.map { it.heartRate }.filter { it in 35..180 }
             val nightHrvs = overnightSamples.map { it.hrv }.filter { it > 0 }
@@ -133,64 +151,86 @@ fun SleepScreen(
             val nightTemps = overnightSamples.map { it.temperatureC }.filter { it in 30f..42f }
 
             item {
-                AuraCard {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("LAST NIGHT'S SLEEP", style = MaterialTheme.typography.labelSmall, color = AuraColors.Violet)
+                            Text("OVERNIGHT SLEEP", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = formatDuration(asleepMinutes),
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = AuraColors.TextPrimary
+                                style = MaterialTheme.typography.displaySmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = "${timeFmt.format(Date(latest.startTimeMs))} → ${timeFmt.format(Date(latest.endTimeMs))}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = AuraColors.TextSecondary
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "In bed ${formatDuration(timeInBedMin)} • Debt ${sleepDebtMin}m",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (sleepDebtMin > 45) AuraColors.Amber else AuraColors.Teal
-                            )
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = "In bed ${formatDuration(timeInBedMin)} · Debt ${sleepDebtMin}m",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (sleepDebtMin > 45) AuraColors.Amber else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
+                        Spacer(Modifier.width(12.dp))
                         ScoreRingGauge(
                             score = latest.sleepScore,
                             label = "Sleep",
-                            accentStart = AuraColors.Violet,
-                            accentEnd = AuraColors.Cyan,
-                            size = 128.dp
+                            accentStart = MaterialTheme.colorScheme.tertiary,
+                            accentEnd = MaterialTheme.colorScheme.primary,
+                            size = 114.dp
                         )
                     }
                 }
             }
 
             item {
-                AuraCard {
-                    Text("Sleep Stages Timeline", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+                AuraCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, cornerRadius = 24.dp) {
+                    Text("Sleep Stages Timeline", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(10.dp))
                     SleepHypnogram(segments = latest.segments)
                     Spacer(Modifier.height(12.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        StageLegend("Deep", "${formatDuration(latest.deepMinutes)} ($deepPct%)", AuraColors.Teal)
-                        StageLegend("Light", "${formatDuration(latest.lightMinutes)} ($lightPct%)", AuraColors.Violet)
-                        StageLegend("REM", "${formatDuration(remMinutes)} ($remPct%)", AuraColors.Cyan)
-                        StageLegend("Awake", "${wasoMinutes}m (${awakenings}x)", AuraColors.Amber)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StageLegend("Deep", "${formatDuration(latest.deepMinutes)} ($deepPct%)", AuraColors.Teal, Modifier.weight(1f))
+                        StageLegend("Light", "${formatDuration(latest.lightMinutes)} ($lightPct%)", AuraColors.Violet, Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StageLegend("REM", "${formatDuration(remMinutes)} ($remPct%)", AuraColors.Cyan, Modifier.weight(1f))
+                        StageLegend("Awake", "${wasoMinutes}m (${awakenings}x)", AuraColors.Amber, Modifier.weight(1f))
                     }
                 }
             }
 
             item {
-                AuraCard {
-                    Text("Sleep Architecture & Quality", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
-                    Spacer(Modifier.height(4.dp))
-                    Text("Tap any metric for plain-English guide & healthy range", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
+                AuraCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, cornerRadius = 24.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Sleep Architecture", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Tap for guide", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Spacer(Modifier.height(10.dp))
                     SleepMetricRow(
                         label = "Sleep Efficiency",
@@ -198,16 +238,16 @@ fun SleepScreen(
                         guide = effGuide,
                         onClick = { selectedGuide = effGuide }
                     )
-                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     SleepMetricRow(
                         label = "Deep Sleep Share",
                         value = "$deepPct% (${latest.deepMinutes}m)",
                         guide = deepGuide,
                         onClick = { selectedGuide = deepGuide }
                     )
-                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     SleepMetricRow(
-                        label = "Wake After Sleep Onset (WASO)",
+                        label = "Wake After Sleep Onset",
                         value = "$wasoMinutes min",
                         guide = wasoGuide,
                         onClick = { selectedGuide = wasoGuide }
@@ -216,43 +256,47 @@ fun SleepScreen(
             }
 
             item {
-                AuraCard {
-                    Text("Overnight Biometrics", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
-                    Spacer(Modifier.height(4.dp))
+                AuraCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, cornerRadius = 24.dp) {
+                    Text("Overnight Biometrics", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = if (overnightSamples.isNotEmpty())
                             "Measured across ${overnightSamples.size} ring samples during sleep"
                         else "No samples recorded inside this sleep window",
                         style = MaterialTheme.typography.labelSmall,
-                        color = AuraColors.TextMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        OvernightStat(
+                    Spacer(Modifier.height(12.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OvernightStatTile(
                             label = "Lowest / Avg HR",
-                            value = if (nightHrs.isNotEmpty()) "${nightHrs.min()} / ${nightHrs.average().roundToInt()} bpm" else "--"
+                            value = if (nightHrs.isNotEmpty()) "${nightHrs.min()} / ${nightHrs.average().roundToInt()} bpm" else "--",
+                            modifier = Modifier.weight(1f)
                         )
-                        OvernightStat(
+                        OvernightStatTile(
                             label = "Overnight HRV",
-                            value = if (nightHrvs.isNotEmpty()) "${nightHrvs.average().roundToInt()} ms" else "--"
+                            value = if (nightHrvs.isNotEmpty()) "${nightHrvs.average().roundToInt()} ms" else "--",
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        OvernightStat(
+                    Spacer(Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OvernightStatTile(
                             label = "SpO2 (Avg / Min)",
-                            value = if (nightSpo2s.isNotEmpty()) "${nightSpo2s.average().roundToInt()}% / ${nightSpo2s.min()}%" else "--"
+                            value = if (nightSpo2s.isNotEmpty()) "${nightSpo2s.average().roundToInt()}% / ${nightSpo2s.min()}%" else "--",
+                            modifier = Modifier.weight(1f)
                         )
-                        OvernightStat(
+                        OvernightStatTile(
                             label = "Resp. / Skin Temp",
                             value = buildString {
                                 append(if (nightResps.isNotEmpty()) "${nightResps.average().roundToInt()} br/m" else "--")
-                                append(" • ")
+                                append(" · ")
                                 if (nightTemps.isNotEmpty()) {
                                     val t = nightTemps.average().toFloat()
                                     append(if (settings.celsiusTemp) String.format("%.1f°C", t) else String.format("%.1f°F", t * 9f / 5f + 32f))
                                 } else append("--")
-                            }
+                            },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -260,28 +304,39 @@ fun SleepScreen(
 
             if (sessions.size > 1) {
                 item {
-                    Text("Recent Nights", style = MaterialTheme.typography.titleMedium, color = AuraColors.TextSecondary)
+                    Text(
+                        "Recent Nights",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
                 }
                 items(sessions.drop(1)) { s ->
-                    AuraCard {
+                    AuraCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, cornerRadius = 20.dp) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text(dateFmt.format(Date(s.startTimeMs)), style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+                                Text(dateFmt.format(Date(s.startTimeMs)), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                                 Text(
-                                    "${formatDuration(s.totalMinutes)} • Deep ${s.deepMinutes}m • Eff ${s.efficiencyPercent}%",
+                                    "${formatDuration(s.totalMinutes)} · Deep ${s.deepMinutes}m · Eff ${s.efficiencyPercent}%",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = AuraColors.TextSecondary
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Text(
-                                "${s.sleepScore}",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = AuraColors.Violet
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    "${s.sleepScore}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -300,10 +355,8 @@ private fun SleepMetricRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(AuraColors.SurfaceElevated)
             .clickable(onClick = onClick)
-            .padding(12.dp)
+            .padding(vertical = 10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -311,21 +364,23 @@ private fun SleepMetricRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = MaterialTheme.typography.bodyMedium, color = AuraColors.TextSecondary)
+                Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(5.dp))
-                Icon(Icons.Rounded.Info, null, tint = AuraColors.TextMuted, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(value, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
-                Text(
-                    text = guide.statusLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = guide.statusColor,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(guide.statusColor.copy(alpha = 0.16f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Surface(
+                    shape = CircleShape,
+                    color = guide.statusColor.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = guide.statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = guide.statusColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -334,29 +389,43 @@ private fun SleepMetricRow(
 }
 
 @Composable
-private fun OvernightStat(label: String, value: String) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
-        Spacer(Modifier.height(2.dp))
-        Text(value, style = MaterialTheme.typography.titleMedium, color = AuraColors.TextPrimary)
+private fun OvernightStatTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+            Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        }
     }
 }
 
 @Composable
-private fun StageLegend(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.Start) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+private fun StageLegend(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(10.dp)
                     .clip(CircleShape)
                     .background(color)
             )
-            Spacer(Modifier.width(5.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextSecondary)
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(value, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+            }
         }
-        Spacer(Modifier.height(2.dp))
-        Text(value, style = MaterialTheme.typography.labelMedium, color = AuraColors.TextPrimary)
     }
 }
 

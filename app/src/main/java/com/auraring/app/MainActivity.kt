@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
@@ -93,6 +94,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         requestBlePermissions()
         setContent {
             AuraRingTheme {
@@ -214,61 +216,68 @@ fun AuraRingApp(
     val bgAutoMeasure by vm.bgAutoMeasure.collectAsState()
 
     Scaffold(
-        containerColor = AuraColors.Background,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = AuraColors.Background),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                ),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("AuraRing", style = MaterialTheme.typography.titleLarge, color = AuraColors.TextPrimary)
+                        Text("AuraRing", style = MaterialTheme.typography.titleLarge)
                         if (demoMode && connectionState != ConnectionState.READY) {
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "DEMO",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AuraColors.Amber,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(AuraColors.Amber.copy(alpha = 0.16f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            androidx.compose.material3.Surface(
+                                shape = CircleShape,
+                                color = AuraColors.Amber.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "DEMO",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AuraColors.Amber,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 },
                 actions = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .padding(end = 14.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(AuraColors.SurfaceElevated)
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    androidx.compose.material3.Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.padding(end = 14.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (connectionState) {
-                                        ConnectionState.READY -> AuraColors.Emerald
-                                        ConnectionState.SCANNING, ConnectionState.CONNECTING, ConnectionState.DISCOVERING_SERVICES -> AuraColors.Amber
-                                        ConnectionState.DISCONNECTED -> AuraColors.TextMuted
-                                    }
-                                )
-                        )
-                        if (connectionState == ConnectionState.READY || demoMode) {
-                            Icon(Icons.Rounded.BatteryChargingFull, null, tint = AuraColors.Teal, modifier = Modifier.size(16.dp))
-                            Text("${deviceInfo.batteryPercent}%", style = MaterialTheme.typography.labelMedium, color = AuraColors.TextPrimary)
-                        } else {
-                            Text("Offline", style = MaterialTheme.typography.labelMedium, color = AuraColors.TextSecondary)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when (connectionState) {
+                                            ConnectionState.READY -> AuraColors.Emerald
+                                            ConnectionState.SCANNING, ConnectionState.CONNECTING, ConnectionState.DISCOVERING_SERVICES -> AuraColors.Amber
+                                            ConnectionState.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                            )
+                            if (connectionState == ConnectionState.READY || demoMode) {
+                                Icon(Icons.Rounded.BatteryChargingFull, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                Text("${deviceInfo.batteryPercent}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                            } else {
+                                Text("Offline", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = AuraColors.Surface) {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                 tabs.forEachIndexed { idx, tab ->
                     NavigationBarItem(
                         selected = selectedTab == idx,
@@ -276,11 +285,11 @@ fun AuraRingApp(
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label) },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = AuraColors.Teal,
-                            selectedTextColor = AuraColors.Teal,
-                            indicatorColor = AuraColors.Teal.copy(alpha = 0.14f),
-                            unselectedIconColor = AuraColors.TextMuted,
-                            unselectedTextColor = AuraColors.TextMuted
+                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     )
                 }
