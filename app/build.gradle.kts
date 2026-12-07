@@ -16,10 +16,15 @@ android {
         versionName = "1.5.0"
     }
 
+    base {
+        archivesName.set("AuraRing-v${defaultConfig.versionName}")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
