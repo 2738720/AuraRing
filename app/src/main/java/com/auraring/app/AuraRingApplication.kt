@@ -87,7 +87,10 @@ class AuraRingApplication : Application() {
         // Monitor battery alerts & Health Connect step updates
         appScope.launch {
             ble.liveActivity.collect { act ->
-                if (act.steps > 0) scheduleHealthConnectAutoSync()
+                if (act.steps > 0 || act.caloriesKcal > 0 || act.distanceMeters > 0) {
+                    store.saveTodayActivity(act)
+                    scheduleHealthConnectAutoSync()
+                }
             }
         }
 
@@ -149,7 +152,12 @@ class AuraRingApplication : Application() {
     suspend fun syncHealthConnectNow(): Result<Int> {
         val samples = normalizeSamples(store.loadRecentSamples())
         val sleeps = store.loadSleepSessions()
-        val activity = ble.liveActivity.value
+        val liveAct = ble.liveActivity.value
+        val activity = if (liveAct.steps > 0 || liveAct.caloriesKcal > 0 || liveAct.distanceMeters > 0) {
+            liveAct
+        } else {
+            store.loadTodayActivity()
+        }
         val model = ble.connectedName.value ?: store.getLastRing()?.second ?: "Smart Ring"
         return healthConnect.syncAll(
             samples = samples,
@@ -219,21 +227,34 @@ class AuraRingApplication : Application() {
         if (ble.connectionState.value == ConnectionState.READY) {
             val insideDnd = isInsideDndWindow(settings)
             if (triggerOpticalSensors && !insideDnd) {
-                // Sequential quick measurement: BP/HR -> SpO2 -> Temp
+                // Sequential quick measurement: BP/HR -> SpO2 (+poll) -> HRV -> Temp (+poll)
                 ble.startMeasurement(YcProtocol.MEASURE_TYPE_BP)
                 delay(14_000L)
                 ble.stopMeasurement(YcProtocol.MEASURE_TYPE_BP)
-                delay(400L)
+                delay(450L)
 
                 ble.startMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
                 delay(12_000L)
+                ble.pollSpo2()
+                delay(4_000L)
+                ble.pollSpo2()
+                delay(2_000L)
                 ble.stopMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
-                delay(400L)
+                delay(450L)
 
+                ble.startMeasurement(YcProtocol.MEASURE_TYPE_HRV)
+                delay(12_000L)
+                ble.stopMeasurement(YcProtocol.MEASURE_TYPE_HRV)
+                delay(450L)
+
+                ble.startMeasurement(YcProtocol.MEASURE_TYPE_BODY_TEMP)
                 ble.startTempMeasurement()
                 delay(2000L)
                 ble.pollLiveVitals()
                 delay(2000L)
+                ble.pollTemp()
+                delay(1000L)
+                ble.stopMeasurement(YcProtocol.MEASURE_TYPE_BODY_TEMP)
                 ble.stopTempMeasurement()
             }
             ble.syncAllData(force = true)

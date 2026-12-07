@@ -3,20 +3,24 @@ package com.auraring.app.health
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.util.Log
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
+import androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.BloodPressureRecord
 import androidx.health.connect.client.records.BodyTemperatureMeasurementLocation
 import androidx.health.connect.client.records.BodyTemperatureRecord
 import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.MindfulnessSessionRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
+import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
@@ -42,9 +46,9 @@ import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class HealthConnectAvailability {
     AVAILABLE,
@@ -62,6 +66,7 @@ data class HealthConnectStatusUi(
     val lastSyncSummary: String = "Not synced yet"
 )
 
+@OptIn(ExperimentalMindfulnessSessionApi::class)
 class HealthConnectManager(
     private val context: Context,
     private val store: RingLocalStore
@@ -75,12 +80,16 @@ class HealthConnectManager(
         HealthPermission.getWritePermission(StepsRecord::class),
         HealthPermission.getWritePermission(DistanceRecord::class),
         HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class),
+        HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class),
         HealthPermission.getWritePermission(HeartRateRecord::class),
+        HealthPermission.getWritePermission(RestingHeartRateRecord::class),
         HealthPermission.getWritePermission(HeartRateVariabilityRmssdRecord::class),
         HealthPermission.getWritePermission(OxygenSaturationRecord::class),
         HealthPermission.getWritePermission(BloodPressureRecord::class),
         HealthPermission.getWritePermission(RespiratoryRateRecord::class),
-        HealthPermission.getWritePermission(BodyTemperatureRecord::class)
+        HealthPermission.getWritePermission(BodyTemperatureRecord::class),
+        HealthPermission.getWritePermission(MindfulnessSessionRecord::class),
+        HealthPermission.getWritePermission(ExerciseSessionRecord::class)
     )
 
     private val skinTempWritePermission = HealthPermission.getWritePermission(SkinTemperatureRecord::class)
@@ -99,7 +108,6 @@ class HealthConnectManager(
             HealthConnectClient.SDK_AVAILABLE -> HealthConnectAvailability.AVAILABLE
             HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> HealthConnectAvailability.UPDATE_REQUIRED
             else -> {
-                // Also test default status (on Android 14+ system module)
                 when (HealthConnectClient.getSdkStatus(context)) {
                     HealthConnectClient.SDK_AVAILABLE -> HealthConnectAvailability.AVAILABLE
                     HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> HealthConnectAvailability.UPDATE_REQUIRED
@@ -157,6 +165,68 @@ class HealthConnectManager(
         }
     }
 
+    suspend fun recordMindfulnessSession(startMs: Long, endMs: Long, ringModelName: String) {
+        if (endMs - startMs < 15_000L) return
+        val client = getClientOrNull() ?: return
+        val granted = runCatching { client.permissionController.getGrantedPermissions() }.getOrDefault(emptySet())
+        if (HealthPermission.getWritePermission(MindfulnessSessionRecord::class) !in granted) return
+
+        val zoneId = ZoneId.systemDefault()
+        val s = Instant.ofEpochMilli(startMs)
+        val e = Instant.ofEpochMilli(endMs)
+        val device = Device(Device.TYPE_RING, "YC", ringModelName.ifBlank { "Smart Ring" })
+        runCatching {
+            client.insertRecords(
+                listOf(
+                    MindfulnessSessionRecord(
+                        startTime = s,
+                        startZoneOffset = zoneId.rules.getOffset(s),
+                        endTime = e,
+                        endZoneOffset = zoneId.rules.getOffset(e),
+                        metadata = Metadata.activelyRecorded(device, "auraring_mindful_$startMs"),
+                        mindfulnessSessionType = MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_BREATHING,
+                        title = "4-7-8 Guided Breathing",
+                        notes = "Recorded with AuraRing"
+                    )
+                )
+            )
+        }
+    }
+
+    suspend fun recordExerciseSession(sportName: String, startMs: Long, endMs: Long, ringModelName: String) {
+        if (endMs - startMs < 15_000L) return
+        val client = getClientOrNull() ?: return
+        val granted = runCatching { client.permissionController.getGrantedPermissions() }.getOrDefault(emptySet())
+        if (HealthPermission.getWritePermission(ExerciseSessionRecord::class) !in granted) return
+
+        val zoneId = ZoneId.systemDefault()
+        val s = Instant.ofEpochMilli(startMs)
+        val e = Instant.ofEpochMilli(endMs)
+        val device = Device(Device.TYPE_RING, "YC", ringModelName.ifBlank { "Smart Ring" })
+        val exType = when (sportName) {
+            "Running" -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+            "Walking" -> ExerciseSessionRecord.EXERCISE_TYPE_WALKING
+            "Cycling" -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING
+            "Yoga" -> ExerciseSessionRecord.EXERCISE_TYPE_YOGA
+            else -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
+        }
+        runCatching {
+            client.insertRecords(
+                listOf(
+                    ExerciseSessionRecord(
+                        startTime = s,
+                        startZoneOffset = zoneId.rules.getOffset(s),
+                        endTime = e,
+                        endZoneOffset = zoneId.rules.getOffset(e),
+                        metadata = Metadata.activelyRecorded(device, "auraring_workout_$startMs"),
+                        exerciseType = exType,
+                        title = "AuraRing $sportName"
+                    )
+                )
+            )
+        }
+    }
+
     suspend fun syncAll(
         samples: List<HealthSample>,
         sleeps: List<SleepSession>,
@@ -194,25 +264,32 @@ class HealthConnectManager(
                 model = ringModelName.ifBlank { "Smart Ring" }
             )
             val zoneId = ZoneId.systemDefault()
-            val records = mutableListOf<Record>()
-            val now = Instant.now()
-            val nowMs = now.toEpochMilli()
+            val nowMs = System.currentTimeMillis()
+            val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
-            // 1. Sleep sessions with exact stage timelines
-            val sleepPerm = HealthPermission.getWritePermission(SleepSessionRecord::class)
-            var sleepCount = 0
-            if (sleepPerm in granted) {
+            val sleepList = mutableListOf<Record>()
+            val stepsList = mutableListOf<Record>()
+            val distList = mutableListOf<Record>()
+            val totalCalList = mutableListOf<Record>()
+            val activeCalList = mutableListOf<Record>()
+            val hrList = mutableListOf<Record>()
+            val rhrList = mutableListOf<Record>()
+            val hrvList = mutableListOf<Record>()
+            val spo2List = mutableListOf<Record>()
+            val bpList = mutableListOf<Record>()
+            val respList = mutableListOf<Record>()
+            val bodyTempList = mutableListOf<Record>()
+            val skinTempList = mutableListOf<Record>()
+
+            // 1. Sleep sessions with exact stages
+            if (HealthPermission.getWritePermission(SleepSessionRecord::class) in granted) {
                 for (session in sleeps) {
-                    val rec = buildSleepRecord(session, zoneId, device)
-                    if (rec != null) {
-                        records.add(rec)
-                        sleepCount++
-                    }
+                    buildSleepRecord(session, zoneId, device)?.let { sleepList.add(it) }
                 }
             }
 
-            // 2. Daily activity totals (Steps, Distance, Total Calories)
-            val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))
+            // 2. Daily activity totals (Steps, Distance, Active & Total Calories)
+            val dayKey = dayFmt.format(Date(nowMs))
             val startOfDayMs = run {
                 val cal = java.util.Calendar.getInstance().apply {
                     timeInMillis = nowMs
@@ -228,63 +305,60 @@ class HealthConnectManager(
             val startZone = zoneId.rules.getOffset(startInstant)
             val endZone = zoneId.rules.getOffset(endInstant)
 
-            if (todayActivity.steps > 0 &&
-                HealthPermission.getWritePermission(StepsRecord::class) in granted
-            ) {
-                records.add(
+            if (todayActivity.steps > 0 && HealthPermission.getWritePermission(StepsRecord::class) in granted) {
+                stepsList.add(
                     StepsRecord(
                         startTime = startInstant,
                         startZoneOffset = startZone,
                         endTime = endInstant,
                         endZoneOffset = endZone,
                         count = todayActivity.steps.toLong(),
-                        metadata = Metadata.autoRecorded(
-                            device = device,
-                            clientRecordId = "auraring_daily_steps_$dayKey",
-                            clientRecordVersion = nowMs
-                        )
+                        metadata = Metadata.autoRecorded(device, "auraring_daily_steps_$dayKey", nowMs)
                     )
                 )
             }
-            if (todayActivity.distanceMeters > 0 &&
-                HealthPermission.getWritePermission(DistanceRecord::class) in granted
-            ) {
-                records.add(
+            if (todayActivity.distanceMeters > 0 && HealthPermission.getWritePermission(DistanceRecord::class) in granted) {
+                distList.add(
                     DistanceRecord(
                         startTime = startInstant,
                         startZoneOffset = startZone,
                         endTime = endInstant,
                         endZoneOffset = endZone,
                         distance = Length.meters(todayActivity.distanceMeters.toDouble()),
-                        metadata = Metadata.autoRecorded(
-                            device = device,
-                            clientRecordId = "auraring_daily_dist_$dayKey",
-                            clientRecordVersion = nowMs
-                        )
+                        metadata = Metadata.autoRecorded(device, "auraring_daily_dist_$dayKey", nowMs)
                     )
                 )
             }
-            if (todayActivity.caloriesKcal > 0 &&
-                HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class) in granted
-            ) {
-                records.add(
-                    TotalCaloriesBurnedRecord(
-                        startTime = startInstant,
-                        startZoneOffset = startZone,
-                        endTime = endInstant,
-                        endZoneOffset = endZone,
-                        energy = Energy.kilocalories(todayActivity.caloriesKcal.toDouble()),
-                        metadata = Metadata.autoRecorded(
-                            device = device,
-                            clientRecordId = "auraring_daily_cal_$dayKey",
-                            clientRecordVersion = nowMs
+            if (todayActivity.caloriesKcal > 0) {
+                if (HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class) in granted) {
+                    totalCalList.add(
+                        TotalCaloriesBurnedRecord(
+                            startTime = startInstant,
+                            startZoneOffset = startZone,
+                            endTime = endInstant,
+                            endZoneOffset = endZone,
+                            energy = Energy.kilocalories(todayActivity.caloriesKcal.toDouble()),
+                            metadata = Metadata.autoRecorded(device, "auraring_daily_cal_$dayKey", nowMs)
                         )
                     )
-                )
+                }
+                if (HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class) in granted) {
+                    activeCalList.add(
+                        ActiveCaloriesBurnedRecord(
+                            startTime = startInstant,
+                            startZoneOffset = startZone,
+                            endTime = endInstant,
+                            endZoneOffset = endZone,
+                            energy = Energy.kilocalories(todayActivity.caloriesKcal.toDouble()),
+                            metadata = Metadata.autoRecorded(device, "auraring_daily_acal_$dayKey", nowMs)
+                        )
+                    )
+                }
             }
 
             // 3. Detailed per-timestamp biometrics
             val hrPerm = HealthPermission.getWritePermission(HeartRateRecord::class) in granted
+            val rhrPerm = HealthPermission.getWritePermission(RestingHeartRateRecord::class) in granted
             val hrvPerm = HealthPermission.getWritePermission(HeartRateVariabilityRmssdRecord::class) in granted
             val spo2Perm = HealthPermission.getWritePermission(OxygenSaturationRecord::class) in granted
             val bpPerm = HealthPermission.getWritePermission(BloodPressureRecord::class) in granted
@@ -297,6 +371,7 @@ class HealthConnectManager(
 
             val recentSamples = samples.takeLast(500)
             val tempSamplesForSkin = mutableListOf<HealthSample>()
+            val hrByDay = linkedMapOf<String, MutableList<HealthSample>>()
 
             for (s in recentSamples) {
                 if (s.timestampMs <= 0L) continue
@@ -305,63 +380,51 @@ class HealthConnectManager(
                 val z = zoneId.rules.getOffset(t)
                 val zEnd = zoneId.rules.getOffset(tEnd)
 
-                if (hrPerm && s.heartRate in 30..220) {
-                    records.add(
-                        HeartRateRecord(
-                            startTime = t,
-                            startZoneOffset = z,
-                            endTime = tEnd,
-                            endZoneOffset = zEnd,
-                            samples = listOf(HeartRateRecord.Sample(t, s.heartRate.toLong())),
-                            metadata = Metadata.autoRecorded(
-                                device = device,
-                                clientRecordId = "auraring_hr_${s.timestampMs}",
-                                clientRecordVersion = 1L
+                if (s.heartRate in 30..220) {
+                    val dKey = dayFmt.format(Date(s.timestampMs))
+                    hrByDay.getOrPut(dKey) { mutableListOf() }.add(s)
+                    if (hrPerm) {
+                        hrList.add(
+                            HeartRateRecord(
+                                startTime = t,
+                                startZoneOffset = z,
+                                endTime = tEnd,
+                                endZoneOffset = zEnd,
+                                samples = listOf(HeartRateRecord.Sample(t, s.heartRate.toLong())),
+                                metadata = Metadata.autoRecorded(device, "auraring_hr_${s.timestampMs}", 1L)
                             )
                         )
-                    )
+                    }
                 }
 
-                if (hrvPerm && s.hrv in 1..250) {
-                    records.add(
+                if (hrvPerm && s.hrv in 1..200) {
+                    hrvList.add(
                         HeartRateVariabilityRmssdRecord(
                             time = t,
                             zoneOffset = z,
                             heartRateVariabilityMillis = s.hrv.toDouble(),
-                            metadata = Metadata.autoRecorded(
-                                device = device,
-                                clientRecordId = "auraring_hrv_${s.timestampMs}",
-                                clientRecordVersion = 1L
-                            )
+                            metadata = Metadata.autoRecorded(device, "auraring_hrv_${s.timestampMs}", 1L)
                         )
                     )
                 }
 
                 if (spo2Perm && s.spo2 in 70..100) {
-                    records.add(
+                    spo2List.add(
                         OxygenSaturationRecord(
                             time = t,
                             zoneOffset = z,
                             percentage = Percentage(s.spo2.toDouble()),
-                            metadata = Metadata.autoRecorded(
-                                device = device,
-                                clientRecordId = "auraring_spo2_${s.timestampMs}",
-                                clientRecordVersion = 1L
-                            )
+                            metadata = Metadata.autoRecorded(device, "auraring_spo2_${s.timestampMs}", 1L)
                         )
                     )
                 }
 
                 if (bpPerm && s.systolicBp in 60..240 && s.diastolicBp in 30..150 && s.systolicBp > s.diastolicBp) {
-                    records.add(
+                    bpList.add(
                         BloodPressureRecord(
                             time = t,
                             zoneOffset = z,
-                            metadata = Metadata.autoRecorded(
-                                device = device,
-                                clientRecordId = "auraring_bp_${s.timestampMs}",
-                                clientRecordVersion = 1L
-                            ),
+                            metadata = Metadata.autoRecorded(device, "auraring_bp_${s.timestampMs}", 1L),
                             systolic = Pressure.millimetersOfMercury(s.systolicBp.toDouble()),
                             diastolic = Pressure.millimetersOfMercury(s.diastolicBp.toDouble()),
                             bodyPosition = BloodPressureRecord.BODY_POSITION_UNKNOWN,
@@ -371,48 +434,55 @@ class HealthConnectManager(
                 }
 
                 if (respPerm && s.respiratoryRate in 5..60) {
-                    records.add(
+                    respList.add(
                         RespiratoryRateRecord(
                             time = t,
                             zoneOffset = z,
                             rate = s.respiratoryRate.toDouble(),
-                            metadata = Metadata.autoRecorded(
-                                device = device,
-                                clientRecordId = "auraring_resp_${s.timestampMs}",
-                                clientRecordVersion = 1L
-                            )
+                            metadata = Metadata.autoRecorded(device, "auraring_resp_${s.timestampMs}", 1L)
                         )
                     )
                 }
 
                 if (s.temperatureC in 28f..43f) {
                     if (bodyTempPerm) {
-                        records.add(
+                        bodyTempList.add(
                             BodyTemperatureRecord(
                                 time = t,
                                 zoneOffset = z,
-                                metadata = Metadata.autoRecorded(
-                                    device = device,
-                                    clientRecordId = "auraring_btemp_${s.timestampMs}",
-                                    clientRecordVersion = 1L
-                                ),
+                                metadata = Metadata.autoRecorded(device, "auraring_btemp_${s.timestampMs}", 1L),
                                 temperature = Temperature.celsius(s.temperatureC.toDouble()),
                                 measurementLocation = BodyTemperatureMeasurementLocation.MEASUREMENT_LOCATION_FINGER
                             )
                         )
                     }
-                    if (skinTempPerm) {
-                        tempSamplesForSkin.add(s)
+                    if (skinTempPerm) tempSamplesForSkin.add(s)
+                }
+            }
+
+            // Daily Resting Heart Rate (lowest 20th percentile of day's valid HR readings)
+            if (rhrPerm) {
+                for ((dKey, list) in hrByDay) {
+                    val sortedHrs = list.map { it.heartRate }.sorted()
+                    val rhr = sortedHrs.take((sortedHrs.size / 5).coerceAtLeast(1)).average().roundToInt()
+                    if (rhr in 30..180) {
+                        val t = Instant.ofEpochMilli(list.last().timestampMs)
+                        rhrList.add(
+                            RestingHeartRateRecord(
+                                time = t,
+                                zoneOffset = zoneId.rules.getOffset(t),
+                                beatsPerMinute = rhr.toLong(),
+                                metadata = Metadata.autoRecorded(device, "auraring_rhr_$dKey", nowMs)
+                            )
+                        )
                     }
                 }
             }
 
-            var skinRecords = emptyList<Record>()
-            // Group SkinTemperatureRecord per local day when supported by provider
+            // Daily Skin Temperature variation when supported
             if (skinTempPerm && tempSamplesForSkin.isNotEmpty()) {
-                val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val byDay = tempSamplesForSkin.groupBy { fmt.format(Date(it.timestampMs)) }
-                skinRecords = byDay.mapNotNull { (dKey, list) ->
+                val byDay = tempSamplesForSkin.groupBy { dayFmt.format(Date(it.timestampMs)) }
+                for ((dKey, list) in byDay) {
                     val sorted = list.sortedBy { it.timestampMs }
                     val minTs = sorted.first().timestampMs
                     val maxTs = maxOf(sorted.last().timestampMs, minTs + 1000L)
@@ -425,40 +495,76 @@ class HealthConnectManager(
                     }
                     val sInstant = Instant.ofEpochMilli(minTs)
                     val eInstant = Instant.ofEpochMilli(maxTs)
-                    SkinTemperatureRecord(
-                        startTime = sInstant,
-                        startZoneOffset = zoneId.rules.getOffset(sInstant),
-                        endTime = eInstant,
-                        endZoneOffset = zoneId.rules.getOffset(eInstant),
-                        metadata = Metadata.autoRecorded(
-                            device = device,
-                            clientRecordId = "auraring_skintemp_$dKey",
-                            clientRecordVersion = nowMs
-                        ),
-                        deltas = deltas,
-                        baseline = Temperature.celsius(baselineC),
-                        measurementLocation = SkinTemperatureRecord.MEASUREMENT_LOCATION_FINGER
+                    skinTempList.add(
+                        SkinTemperatureRecord(
+                            startTime = sInstant,
+                            startZoneOffset = zoneId.rules.getOffset(sInstant),
+                            endTime = eInstant,
+                            endZoneOffset = zoneId.rules.getOffset(eInstant),
+                            metadata = Metadata.autoRecorded(device, "auraring_skintemp_$dKey", nowMs),
+                            deltas = deltas,
+                            baseline = Temperature.celsius(baselineC),
+                            measurementLocation = SkinTemperatureRecord.MEASUREMENT_LOCATION_FINGER
+                        )
                     )
                 }
             }
 
-            if (records.isNotEmpty()) {
-                for (chunk in records.chunked(200)) {
-                    client.insertRecords(chunk)
+            // Insert each record group independently so one unsupported/rejected group never blocks others
+            suspend fun insertGroup(name: String, list: List<Record>): Int {
+                if (list.isEmpty()) return 0
+                var inserted = 0
+                for (chunk in list.chunked(200)) {
+                    runCatching {
+                        client.insertRecords(chunk)
+                        inserted += chunk.size
+                    }.onFailure { e ->
+                        Log.w(tag, "Health Connect insert failed for $name: ${e.message}")
+                    }
                 }
-            }
-            var totalInserted = records.size
-            if (skinRecords.isNotEmpty()) {
-                runCatching {
-                    client.insertRecords(skinRecords)
-                    totalInserted += skinRecords.size
-                }.onFailure { err ->
-                    Log.w(tag, "SkinTemperatureRecord insert skipped by provider: ${err.message}")
-                }
+                return inserted
             }
 
+            val cSleep = insertGroup("Sleep", sleepList)
+            val cSteps = insertGroup("Steps", stepsList)
+            val cDist = insertGroup("Distance", distList)
+            val cTotalCal = insertGroup("TotalCal", totalCalList)
+            val cActiveCal = insertGroup("ActiveCal", activeCalList)
+            val cHr = insertGroup("HR", hrList)
+            val cRhr = insertGroup("RHR", rhrList)
+            val cHrv = insertGroup("HRV", hrvList)
+            val cSpo2 = insertGroup("SpO2", spo2List)
+            val cBp = insertGroup("BP", bpList)
+            val cResp = insertGroup("Resp", respList)
+            val cBodyTemp = insertGroup("BodyTemp", bodyTempList)
+            val cSkinTemp = insertGroup("SkinTemp", skinTempList)
+
+            val totalInserted = cSleep + cSteps + cDist + cTotalCal + cActiveCal + cHr + cRhr + cHrv + cSpo2 + cBp + cResp + cBodyTemp + cSkinTemp
             val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs))
-            val summary = "Synced $totalInserted records ($sleepCount sleep) at $timeLabel"
+            val parts = buildList {
+                if (cHr > 0) add("HR $cHr")
+                if (cRhr > 0) add("RHR $cRhr")
+                if (cBp > 0) add("BP $cBp")
+                if (cSpo2 > 0) add("SpO2 $cSpo2")
+                if (cHrv > 0) add("HRV $cHrv")
+                if (cResp > 0) add("Resp $cResp")
+                if (cBodyTemp + cSkinTemp > 0) add("Temp ${cBodyTemp + cSkinTemp}")
+                if (cSleep > 0) add("Sleep $cSleep")
+                if (cSteps > 0) add("Steps")
+            }
+            val missing = buildList {
+                if (sleeps.isEmpty()) add("Sleep")
+                if (spo2List.isEmpty()) add("SpO2")
+                if (hrvList.isEmpty()) add("HRV")
+                if (respList.isEmpty()) add("Resp")
+                if (bodyTempList.isEmpty() && skinTempList.isEmpty()) add("Temp")
+            }
+            val summary = buildString {
+                append("Synced $totalInserted at $timeLabel")
+                if (parts.isNotEmpty()) append(" (${parts.joinToString(" · ")})")
+                if (missing.isNotEmpty()) append("\nNo ring data yet for: ${missing.joinToString(", ")}")
+            }
+
             store.setLastHealthConnectSyncMs(nowMs)
             store.setLastHealthConnectSummary(summary)
             _status.value = HealthConnectStatusUi(
@@ -489,7 +595,6 @@ class HealthConnectManager(
         val sessStartMs = session.startTimeMs
         val sessEndMs = session.endTimeMs
 
-        // Sanitize exact stages so they are strictly monotonic, non-overlapping, and inside [sessStartMs, sessEndMs]
         val sortedSegments = session.segments.sortedBy { it.startTimeMs }
         val stages = mutableListOf<SleepSessionRecord.Stage>()
         var cursorMs = sessStartMs

@@ -121,6 +121,26 @@ class RingLocalStore(context: Context) : SQLiteOpenHelper(context, "auraring.db"
         prefs.edit().putBoolean("bg_auto_measure", enabled).apply()
     }
 
+    fun saveTodayActivity(activity: com.auraring.app.model.LiveActivity) {
+        val dayKey = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        prefs.edit()
+            .putString("act_day", dayKey)
+            .putInt("act_steps", activity.steps)
+            .putInt("act_cal", activity.caloriesKcal)
+            .putInt("act_dist", activity.distanceMeters)
+            .apply()
+    }
+
+    fun loadTodayActivity(): com.auraring.app.model.LiveActivity {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        if (prefs.getString("act_day", null) != today) return com.auraring.app.model.LiveActivity()
+        return com.auraring.app.model.LiveActivity(
+            steps = prefs.getInt("act_steps", 0),
+            caloriesKcal = prefs.getInt("act_cal", 0),
+            distanceMeters = prefs.getInt("act_dist", 0)
+        )
+    }
+
     fun loadSettings(): RingSettings = RingSettings(
         stepGoal = prefs.getInt("step_goal", 8000),
         sleepGoalHours = prefs.getInt("sleep_goal", 8),

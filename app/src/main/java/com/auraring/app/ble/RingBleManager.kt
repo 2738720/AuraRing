@@ -408,7 +408,18 @@ class RingBleManager(private val context: Context) {
     fun pollLiveVitals() {
         if (_connectionState.value != ConnectionState.READY) return
         enqueueUrgent(YcProtocol.makeCurrentTempPacket(), clearBackgroundSync = false)
+        enqueueUrgent(YcProtocol.makeRealBloodOxygenPacket(), clearBackgroundSync = false)
         enqueueUrgent(YcProtocol.makeAllRealDataPacket(), clearBackgroundSync = false)
+    }
+
+    fun pollSpo2() {
+        if (_connectionState.value != ConnectionState.READY) return
+        enqueueUrgent(YcProtocol.makeRealBloodOxygenPacket(), clearBackgroundSync = false)
+    }
+
+    fun pollTemp() {
+        if (_connectionState.value != ConnectionState.READY) return
+        enqueueUrgent(YcProtocol.makeCurrentTempPacket(), clearBackgroundSync = false)
     }
 
     fun stopMeasureAll() {
@@ -417,6 +428,8 @@ class RingBleManager(private val context: Context) {
         stopMeasurement(YcProtocol.MEASURE_TYPE_HR)
         stopMeasurement(YcProtocol.MEASURE_TYPE_BP)
         stopMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
+        stopMeasurement(YcProtocol.MEASURE_TYPE_HRV)
+        stopMeasurement(YcProtocol.MEASURE_TYPE_BODY_TEMP)
         stopTempMeasurement()
         syncAllData(force = true)
     }

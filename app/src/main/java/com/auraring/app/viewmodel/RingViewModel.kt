@@ -172,6 +172,8 @@ class RingViewModel(application: Application) : AndroidViewModel(application) {
 
     private var workoutJob: Job? = null
     private var breathingJob: Job? = null
+    private var workoutStartMs = 0L
+    private var breathingStartMs = 0L
 
     init {
         viewModelScope.launch {
@@ -330,40 +332,58 @@ class RingViewModel(application: Application) : AndroidViewModel(application) {
         measureAllJob?.cancel()
         measureAllJob = viewModelScope.launch {
             try {
-                // Phase 1 (up to 16s): Green optical LED -> Blood Pressure, Heart Rate & HRV
-                var totalRemaining = 36
+                // Phase 1 (up to 16s): Green LED -> Blood Pressure + Heart Rate
+                var totalRemaining = 48
                 activePhaseType = YcProtocol.MEASURE_TYPE_BP
                 activePhaseDone = false
                 ble.startMeasurement(YcProtocol.MEASURE_TYPE_BP)
                 for (i in 0 until 16) {
                     if (activePhaseDone) break
-                    _measureAllSecondsLeft.value = totalRemaining--
+                    _measureAllSecondsLeft.value = totalRemaining.coerceAtLeast(1)
+                    totalRemaining--
                     delay(1000L)
                 }
                 if (!activePhaseDone) ble.stopMeasurement(YcProtocol.MEASURE_TYPE_BP)
-                delay(500L)
+                delay(450L)
 
-                // Phase 2 (up to 15s): Red/IR optical LED -> Blood Oxygen (SpO2)
+                // Phase 2 (up to 16s): Red/IR LED -> Blood Oxygen (SpO2) + polling 0x0211
                 activePhaseType = YcProtocol.MEASURE_TYPE_SPO2
                 activePhaseDone = false
                 ble.startMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
-                for (i in 0 until 15) {
+                for (i in 0 until 16) {
+                    if (activePhaseDone) break
+                    _measureAllSecondsLeft.value = totalRemaining.coerceAtLeast(1)
+                    totalRemaining--
+                    if (i == 9 || i == 13) ble.pollSpo2()
+                    delay(1000L)
+                }
+                if (!activePhaseDone) ble.stopMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
+                delay(450L)
+
+                // Phase 3 (up to 11s): HRV (type 10)
+                activePhaseType = YcProtocol.MEASURE_TYPE_HRV
+                activePhaseDone = false
+                ble.startMeasurement(YcProtocol.MEASURE_TYPE_HRV)
+                for (i in 0 until 11) {
                     if (activePhaseDone) break
                     _measureAllSecondsLeft.value = totalRemaining.coerceAtLeast(1)
                     totalRemaining--
                     delay(1000L)
                 }
-                if (!activePhaseDone) ble.stopMeasurement(YcProtocol.MEASURE_TYPE_SPO2)
-                delay(400L)
+                if (!activePhaseDone) ble.stopMeasurement(YcProtocol.MEASURE_TYPE_HRV)
+                delay(450L)
 
-                // Phase 3 (5s): Skin Temperature + All Real Data Poll
-                activePhaseType = -1
+                // Phase 4 (5s): Body/Skin Temp (0x032F type 4 & 0x0318) + AllRealData & Temp Poll
+                activePhaseType = YcProtocol.MEASURE_TYPE_BODY_TEMP
+                activePhaseDone = false
+                ble.startMeasurement(YcProtocol.MEASURE_TYPE_BODY_TEMP)
                 ble.startTempMeasurement()
                 for (sec in 5 downTo 1) {
                     _measureAllSecondsLeft.value = sec
-                    if (sec == 4 || sec == 2) ble.pollLiveVitals()
+                    if (sec == 3 || sec == 1) ble.pollLiveVitals()
                     delay(1000L)
                 }
+                ble.stopMeasurement(YcProtocol.MEASURE_TYPE_BODY_TEMP)
                 ble.stopTempMeasurement()
                 ble.syncAllData(force = true)
             } finally {
@@ -390,12 +410,22 @@ class RingViewModel(application: Application) : AndroidViewModel(application) {
         ble.toggleSportMode(next, sportCode)
         workoutJob?.cancel()
         if (next) {
+            workoutStartMs = System.currentTimeMillis()
             _workoutSeconds.value = 0
             workoutJob = viewModelScope.launch {
                 while (true) {
                     delay(1000L)
                     _workoutSeconds.value += 1
                 }
+            }
+        } else if (workoutStartMs > 0L) {
+            val start = workoutStartMs
+            val end = System.currentTimeMillis()
+            val sport = _selectedSport.value
+            val model = ble.connectedName.value ?: store.getLastRing()?.second ?: "Smart Ring"
+            workoutStartMs = 0L
+            viewModelScope.launch {
+                healthConnect.recordExerciseSession(sport, start, end, model)
             }
         }
     }
@@ -407,8 +437,18 @@ class RingViewModel(application: Application) : AndroidViewModel(application) {
         if (!next) {
             _breathingPhase.value = "Ready"
             _breathingCountdown.value = 0
+            if (breathingStartMs > 0L) {
+                val start = breathingStartMs
+                val end = System.currentTimeMillis()
+                val model = ble.connectedName.value ?: store.getLastRing()?.second ?: "Smart Ring"
+                breathingStartMs = 0L
+                viewModelScope.launch {
+                    healthConnect.recordMindfulnessSession(start, end, model)
+                }
+            }
             return
         }
+        breathingStartMs = System.currentTimeMillis()
         breathingJob = viewModelScope.launch {
             val phases = listOf("Inhale" to 4, "Hold" to 7, "Exhale" to 8)
             while (true) {

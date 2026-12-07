@@ -39,6 +39,7 @@ object YcProtocol {
     const val CMD_GET_NOW_STEP = 0x020C       // 524
     const val CMD_GET_HISTORY_OUTLINE = 0x020D // 525
     const val CMD_GET_REAL_TEMP = 0x020E      // 526
+    const val CMD_GET_REAL_SPO2 = 0x0211      // 529
     const val CMD_GET_ALL_REAL_DATA = 0x0220  // 544
 
     const val CMD_APP_FIND_DEVICE = 0x0300    // 768
@@ -132,6 +133,7 @@ object YcProtocol {
     fun makeCurrentHrPacket(): ByteArray = buildPacket(CMD_GET_CUR_HR, byteArrayOf(0x48, 0x52)) // "HR"
     fun makeCurrentBpPacket(): ByteArray = buildPacket(CMD_GET_CUR_BP, byteArrayOf(0x42, 0x50)) // "BP"
     fun makeCurrentTempPacket(): ByteArray = buildPacket(CMD_GET_REAL_TEMP)
+    fun makeRealBloodOxygenPacket(): ByteArray = buildPacket(CMD_GET_REAL_SPO2, byteArrayOf(0x49, 0x53)) // "IS"
     fun makeAllRealDataPacket(): ByteArray = buildPacket(CMD_GET_ALL_REAL_DATA)
 
     fun makeHistoryAllPacket(): ByteArray = buildPacket(CMD_HEALTH_ALL)
