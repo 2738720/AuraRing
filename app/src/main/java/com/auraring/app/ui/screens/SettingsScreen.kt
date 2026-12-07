@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.auraring.app.health.HealthConnectAvailability
+import com.auraring.app.health.HealthConnectStatusUi
 import com.auraring.app.model.ConnectionState
 import com.auraring.app.model.RingDeviceInfo
 import com.auraring.app.model.RingSettings
@@ -68,7 +70,15 @@ fun SettingsScreen(
     onExportCsv: () -> Unit,
     onBackupJson: () -> Unit,
     onRestoreJson: () -> Unit,
-    onClearData: () -> Unit
+    onClearData: () -> Unit,
+    hcStatus: HealthConnectStatusUi,
+    hcAutoSync: Boolean,
+    bgAutoMeasure: Boolean,
+    onConnectHealthConnect: () -> Unit,
+    onOpenHealthConnectSettings: () -> Unit,
+    onSyncHealthConnectNow: () -> Unit,
+    onToggleHcAutoSync: (Boolean) -> Unit,
+    onToggleBgAutoMeasure: (Boolean) -> Unit
 ) {
     var onlySmartRings by remember { mutableStateOf(true) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -191,6 +201,88 @@ fun SettingsScreen(
                         Text("Connect", style = MaterialTheme.typography.labelMedium)
                     }
                 }
+            }
+        }
+
+        item {
+            AuraCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("HEALTH CONNECT & BACKGROUND", style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
+                    val hcBadgeText = when {
+                        hcStatus.availability == HealthConnectAvailability.UNAVAILABLE -> "Unavailable"
+                        hcStatus.availability == HealthConnectAvailability.UPDATE_REQUIRED -> "Needs Setup"
+                        hcStatus.isConnected -> "Connected (${hcStatus.grantedPermissionsCount}/${hcStatus.totalPermissionsCount})"
+                        else -> "Permissions Needed"
+                    }
+                    val hcBadgeColor = when {
+                        hcStatus.isConnected -> AuraColors.Emerald
+                        hcStatus.availability == HealthConnectAvailability.AVAILABLE -> AuraColors.Amber
+                        else -> AuraColors.TextMuted
+                    }
+                    Text(hcBadgeText, style = MaterialTheme.typography.labelSmall, color = hcBadgeColor)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Syncs exact sleep stages (Deep, Light, REM, Awake), steps, calories, distance, HR, HRV, SpO2, BP, resp. rate & finger temperature to Health Connect.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AuraColors.TextSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onConnectHealthConnect,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (hcStatus.isConnected) AuraColors.SurfaceElevated else AuraColors.Teal,
+                            contentColor = if (hcStatus.isConnected) AuraColors.TextPrimary else AuraColors.Background
+                        )
+                    ) {
+                        Text(
+                            when {
+                                hcStatus.availability == HealthConnectAvailability.UPDATE_REQUIRED -> "Install Health Connect"
+                                hcStatus.isConnected && hcStatus.grantedPermissionsCount >= hcStatus.totalPermissionsCount -> "Connected"
+                                hcStatus.isConnected -> "Update Permissions"
+                                else -> "Connect Health Connect"
+                            }
+                        )
+                    }
+                    if (hcStatus.isConnected) {
+                        OutlinedButton(
+                            onClick = onSyncHealthConnectNow,
+                            enabled = !hcStatus.isSyncing,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(if (hcStatus.isSyncing) "Syncing..." else "Sync Now", color = AuraColors.TextPrimary)
+                        }
+                    }
+                }
+                if (hcStatus.availability == HealthConnectAvailability.AVAILABLE && hcStatus.isConnected) {
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = onOpenHealthConnectSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Manage in Health Connect App", color = AuraColors.TextSecondary)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(hcStatus.lastSyncSummary, style = MaterialTheme.typography.labelSmall, color = AuraColors.TextMuted)
+                Spacer(Modifier.height(8.dp))
+                SettingDivider()
+                SettingSwitchRow("Auto-Sync to Health Connect", hcAutoSync, onToggleHcAutoSync)
+                SettingSwitchRow("Background Auto-Measure (${settings.autoMonitorIntervalMin}m)", bgAutoMeasure, onToggleBgAutoMeasure)
+                Text(
+                    "Auto-measures vitals & syncs in the background every ${settings.autoMonitorIntervalMin} min (sync-only during Do Not Disturb).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AuraColors.TextMuted
+                )
             }
         }
 

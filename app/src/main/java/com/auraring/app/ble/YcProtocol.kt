@@ -30,6 +30,8 @@ object YcProtocol {
     const val CMD_SET_HAND_WEAR = 0x0108      // 264
     const val CMD_SET_HEART_MONITOR = 0x010C  // 268
     const val CMD_SET_NOT_DISTURB = 0x010F    // 271
+    const val CMD_SET_TEMP_MONITOR = 0x0120   // 288
+    const val CMD_SET_SPO2_MONITOR = 0x0126   // 294
 
     const val CMD_GET_DEVICE_INFO = 0x0200    // 512
     const val CMD_GET_CUR_HR = 0x0205         // 517
@@ -145,6 +147,10 @@ object YcProtocol {
     fun makeFindDevicePacket(on: Boolean = true): ByteArray = buildPacket(CMD_APP_FIND_DEVICE, byteArrayOf(if (on) 1 else 0, 5, 1))
     fun makeHeartMonitorPacket(enable: Boolean, intervalMin: Int): ByteArray =
         buildPacket(CMD_SET_HEART_MONITOR, byteArrayOf(if (enable) 1 else 0, intervalMin.toByte()))
+    fun makeTempMonitorPacket(enable: Boolean, intervalMin: Int): ByteArray =
+        buildPacket(CMD_SET_TEMP_MONITOR, byteArrayOf(if (enable) 1 else 0, intervalMin.toByte()))
+    fun makeSpo2MonitorPacket(enable: Boolean, intervalMin: Int): ByteArray =
+        buildPacket(CMD_SET_SPO2_MONITOR, byteArrayOf(if (enable) 1 else 0, intervalMin.toByte()))
     fun makeGoalPacket(steps: Int, sleepHours: Int, calories: Int): ByteArray =
         buildPacket(
             CMD_SET_GOAL,

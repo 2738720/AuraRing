@@ -97,6 +97,30 @@ class RingLocalStore(context: Context) : SQLiteOpenHelper(context, "auraring.db"
         prefs.edit().putBoolean("full_bat_notified", v).apply()
     }
 
+    fun isHealthConnectAutoSync(): Boolean = prefs.getBoolean("hc_auto_sync", true)
+
+    fun setHealthConnectAutoSync(enabled: Boolean) {
+        prefs.edit().putBoolean("hc_auto_sync", enabled).apply()
+    }
+
+    fun getLastHealthConnectSyncMs(): Long = prefs.getLong("hc_last_sync_ms", 0L)
+
+    fun setLastHealthConnectSyncMs(ts: Long) {
+        prefs.edit().putLong("hc_last_sync_ms", ts).apply()
+    }
+
+    fun getLastHealthConnectSummary(): String = prefs.getString("hc_last_summary", "Not synced yet") ?: "Not synced yet"
+
+    fun setLastHealthConnectSummary(summary: String) {
+        prefs.edit().putString("hc_last_summary", summary).apply()
+    }
+
+    fun isBackgroundAutoMeasureEnabled(): Boolean = prefs.getBoolean("bg_auto_measure", true)
+
+    fun setBackgroundAutoMeasureEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("bg_auto_measure", enabled).apply()
+    }
+
     fun loadSettings(): RingSettings = RingSettings(
         stepGoal = prefs.getInt("step_goal", 8000),
         sleepGoalHours = prefs.getInt("sleep_goal", 8),

@@ -4,9 +4,9 @@ import android.app.Application
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.auraring.app.ble.RingBleManager
+import com.auraring.app.AuraRingApplication
 import com.auraring.app.ble.YcProtocol
-import com.auraring.app.data.RingLocalStore
+import com.auraring.app.health.HealthConnectStatusUi
 import com.auraring.app.model.ConnectionState
 import com.auraring.app.model.HealthSample
 import com.auraring.app.model.LiveActivity
@@ -29,16 +29,25 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-class RingViewModel(app: Application) : AndroidViewModel(app) {
+class RingViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val ble = RingBleManager(app.applicationContext)
-    private val store = RingLocalStore(app.applicationContext)
+    private val app = application as AuraRingApplication
+    private val ble = app.ble
+    private val store = app.store
+    private val healthConnect = app.healthConnect
 
     val connectionState: StateFlow<ConnectionState> = ble.connectionState
     val scannedRings: StateFlow<List<ScannedRing>> = ble.scannedRings
     val statusMessage: StateFlow<String> = ble.statusMessage
     val connectedName: StateFlow<String?> = ble.connectedName
     val bleLogs: StateFlow<List<String>> = ble.bleLogs
+    val hcStatus: StateFlow<HealthConnectStatusUi> = healthConnect.status
+
+    private val _hcAutoSync = MutableStateFlow(store.isHealthConnectAutoSync())
+    val hcAutoSync: StateFlow<Boolean> = _hcAutoSync.asStateFlow()
+
+    private val _bgAutoMeasure = MutableStateFlow(store.isBackgroundAutoMeasureEnabled())
+    val bgAutoMeasure: StateFlow<Boolean> = _bgAutoMeasure.asStateFlow()
 
     private val _demoMode = MutableStateFlow(store.isDemoMode())
     val demoMode: StateFlow<Boolean> = _demoMode.asStateFlow()
@@ -166,10 +175,9 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            ble.historySamples.collect { incoming ->
-                val clean = normalizeSamples(incoming)
-                store.upsertSamples(clean)
+            app.dataUpdated.collect {
                 _samples.value = normalizeSamples(store.loadRecentSamples())
+                _sleepSessions.value = store.loadSleepSessions()
             }
         }
         viewModelScope.launch {
@@ -180,45 +188,6 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
                 if (_isMeasuring.value && _measureAllSecondsLeft.value == 0 && measureType == YcProtocol.MEASURE_TYPE_HR) {
                     delay(300L)
                     if (_isMeasuring.value) ble.toggleRealTimeHeart(true)
-                }
-            }
-        }
-        viewModelScope.launch {
-            ble.sleepSessions.collect { incoming ->
-                store.upsertSleepSessions(incoming)
-                val updated = store.loadSleepSessions()
-                _sleepSessions.value = updated
-                val newest = updated.firstOrNull()
-                if (newest != null && _morningNotifEnabled.value && newest.endTimeMs > store.getLastNotifiedSleepEndMs()) {
-                    store.setLastNotifiedSleepEndMs(newest.endTimeMs)
-                    notifySleepSession(newest)
-                }
-            }
-        }
-        viewModelScope.launch {
-            ble.deviceInfo.collect { info ->
-                if (!_batteryNotifEnabled.value || info.deviceId == 0) return@collect
-                val pct = info.batteryPercent
-                val state = info.batteryState // 0=normal, 1=charging, 2=full
-
-                // Low battery alert (<=20% and not charging)
-                if (pct in 1..20 && state == 0) {
-                    if (!store.wasLowBatteryNotified()) {
-                        store.setLowBatteryNotified(true)
-                        com.auraring.app.notifications.SleepNotificationHelper.showLowBattery(getApplication(), pct)
-                    }
-                } else if (pct > 25 || state != 0) {
-                    store.setLowBatteryNotified(false)
-                }
-
-                // Full battery alert (state==2 or >=99% while on charger)
-                if (state == 2 || (state == 1 && pct >= 99)) {
-                    if (!store.wasFullBatteryNotified()) {
-                        store.setFullBatteryNotified(true)
-                        com.auraring.app.notifications.SleepNotificationHelper.showFullBattery(getApplication(), pct)
-                    }
-                } else if (pct < 95 || state == 0) {
-                    store.setFullBatteryNotified(false)
                 }
             }
         }
@@ -266,11 +235,13 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     fun connect(ring: ScannedRing) {
         store.saveLastRing(ring.address, ring.name)
         ble.connect(ring.address, ring.name)
+        app.ensureBackgroundScheduling()
     }
 
     fun reconnectLast(): Boolean {
         val last = store.getLastRing() ?: return false
         ble.connect(last.first, last.second)
+        app.ensureBackgroundScheduling()
         return true
     }
 
@@ -279,6 +250,30 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
     fun disconnect() = ble.disconnect()
     fun syncNow() = ble.syncAllData(force = true)
     fun findRing() = ble.findRing()
+
+    fun getHealthConnectPermissions(): Set<String> = healthConnect.getRequestablePermissions()
+
+    fun refreshHealthConnectStatus() {
+        viewModelScope.launch { healthConnect.refreshPermissionsState() }
+    }
+
+    fun getHealthConnectIntent(): Intent = healthConnect.openInstallOrSettingsIntent()
+
+    fun syncHealthConnectNow() {
+        viewModelScope.launch { app.syncHealthConnectNow() }
+    }
+
+    fun setHealthConnectAutoSync(enabled: Boolean) {
+        store.setHealthConnectAutoSync(enabled)
+        _hcAutoSync.value = enabled
+        if (enabled) syncHealthConnectNow()
+    }
+
+    fun setBackgroundAutoMeasureEnabled(enabled: Boolean) {
+        store.setBackgroundAutoMeasureEnabled(enabled)
+        _bgAutoMeasure.value = enabled
+        app.ensureBackgroundScheduling()
+    }
 
     fun setDemoMode(enabled: Boolean) {
         store.setDemoMode(enabled)
@@ -433,12 +428,13 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
         store.saveSettings(newSettings)
         if (connectionState.value == ConnectionState.READY) {
             ble.enqueue(YcProtocol.makeGoalPacket(newSettings.stepGoal, newSettings.sleepGoalHours, newSettings.calorieGoal))
-            ble.enqueue(YcProtocol.makeHeartMonitorPacket(true, newSettings.autoMonitorIntervalMin))
+            app.pushMonitorSettingsToRing(newSettings)
             ble.enqueue(YcProtocol.makeHandWearPacket(newSettings.leftHand))
             ble.enqueue(YcProtocol.makeUnitPacket(newSettings.metricUnits, newSettings.celsiusTemp))
             ble.enqueue(YcProtocol.makeNotDisturbPacket(newSettings.dndEnabled, newSettings.dndStartHour, newSettings.dndEndHour))
             ble.enqueue(YcProtocol.makeUserInfoPacket(newSettings.heightCm, newSettings.weightKg, newSettings.isMale, newSettings.age))
         }
+        app.ensureBackgroundScheduling()
     }
 
     fun buildShareCsvIntent(): Intent {
@@ -666,6 +662,8 @@ class RingViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
-        ble.disconnect()
+        measureAllJob?.cancel()
+        workoutJob?.cancel()
+        breathingJob?.cancel()
     }
 }

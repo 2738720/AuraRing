@@ -46,6 +46,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.health.connect.client.PermissionController
+import com.auraring.app.health.HealthConnectAvailability
 import com.auraring.app.model.ConnectionState
 import com.auraring.app.ui.screens.LiveScreen
 import com.auraring.app.ui.screens.SettingsScreen
@@ -66,6 +68,13 @@ class MainActivity : ComponentActivity() {
     ) { _ ->
         pendingBleAction?.invoke()
         pendingBleAction = null
+    }
+
+    private val hcPermissionLauncher = registerForActivityResult(
+        PermissionController.createRequestPermissionResultContract()
+    ) { _ ->
+        vm.refreshHealthConnectStatus()
+        vm.syncHealthConnectNow()
     }
 
     private val restoreLauncher = registerForActivityResult(
@@ -107,6 +116,20 @@ class MainActivity : ComponentActivity() {
                     onClearData = {
                         vm.clearLocalData()
                         android.widget.Toast.makeText(this, "Local data cleared", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    onConnectHealthConnect = {
+                        val avail = vm.hcStatus.value.availability
+                        if (avail == HealthConnectAvailability.AVAILABLE) {
+                            hcPermissionLauncher.launch(vm.getHealthConnectPermissions())
+                        } else {
+                            runCatching { startActivity(vm.getHealthConnectIntent()) }
+                                .onFailure {
+                                    android.widget.Toast.makeText(this, "Health Connect not found on device", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                        }
+                    },
+                    onOpenHealthConnectSettings = {
+                        runCatching { startActivity(vm.getHealthConnectIntent()) }
                     }
                 )
             }
@@ -115,6 +138,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        vm.refreshHealthConnectStatus()
         vm.autoSyncOrReconnect()
     }
 
@@ -146,7 +170,9 @@ fun AuraRingApp(
     onShareCsv: () -> Unit,
     onBackupJson: () -> Unit,
     onRestoreJson: () -> Unit,
-    onClearData: () -> Unit
+    onClearData: () -> Unit,
+    onConnectHealthConnect: () -> Unit,
+    onOpenHealthConnectSettings: () -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf(
@@ -183,6 +209,9 @@ fun AuraRingApp(
     val isBreathingActive by vm.isBreathingActive.collectAsState()
     val breathingPhase by vm.breathingPhase.collectAsState()
     val breathingCountdown by vm.breathingCountdown.collectAsState()
+    val hcStatus by vm.hcStatus.collectAsState()
+    val hcAutoSync by vm.hcAutoSync.collectAsState()
+    val bgAutoMeasure by vm.bgAutoMeasure.collectAsState()
 
     Scaffold(
         containerColor = AuraColors.Background,
@@ -364,7 +393,18 @@ fun AuraRingApp(
                     onExportCsv = onShareCsv,
                     onBackupJson = onBackupJson,
                     onRestoreJson = onRestoreJson,
-                    onClearData = onClearData
+                    onClearData = onClearData,
+                    hcStatus = hcStatus,
+                    hcAutoSync = hcAutoSync,
+                    bgAutoMeasure = bgAutoMeasure,
+                    onConnectHealthConnect = onConnectHealthConnect,
+                    onOpenHealthConnectSettings = onOpenHealthConnectSettings,
+                    onSyncHealthConnectNow = { vm.syncHealthConnectNow() },
+                    onToggleHcAutoSync = { vm.setHealthConnectAutoSync(it) },
+                    onToggleBgAutoMeasure = {
+                        onRequestPermissions(null)
+                        vm.setBackgroundAutoMeasureEnabled(it)
+                    }
                 )
             }
         }
